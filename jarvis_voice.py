@@ -232,7 +232,9 @@ APPS = {
     "notes": "Notes",
     "почта": "Mail",
     "калькулятор": "Calculator",
-    "музыка": "Music",
+    "музыка": "Яндекс Музыка",
+    "яндекс музыка": "Яндекс Музыка",
+    "яндекс": "Яндекс Музыка",
     "spotify": "Spotify",
     "спотифай": "Spotify",
     "терминал": "Terminal",
@@ -287,12 +289,58 @@ def _web_search(query):
     return f"Ищу: {query}"
 
 
+# Кнопка Play первого результата на странице поиска Яндекс Музыки:
+# отступ от левого-верхнего угла окна (откалибровано вручную; не зависит от монитора).
+_PLAY_BTN_OFFSET = (300, 365)
+_SEARCH_LOAD_SEC = 2.5  # короткая пауза на загрузку результатов перед кликом
+
+
+def _yam_window_pos():
+    """Позиция (x, y) левого-верхнего угла окна Яндекс Музыки или None."""
+    script = ('tell application "System Events" to tell process "Яндекс Музыка"\n'
+              ' set p to position of front window\n'
+              'end tell\n'
+              'return ((item 1 of p) as text) & "," & ((item 2 of p) as text)')
+    try:
+        out = subprocess.run(["osascript", "-e", script],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        x, y = (int(v) for v in out.split(","))
+        return x, y
+    except Exception:
+        return None
+
+
+def _click_play_button():
+    """Навести курсор на первый результат поиска и сделать двойной клик по нему
+    (двойной клик по строке трека гарантированно запускает воспроизведение)."""
+    pos = _yam_window_pos()
+    if not pos:
+        return
+    import Quartz
+    import time as _t
+    pt = (pos[0] + _PLAY_BTN_OFFSET[0], pos[1] + _PLAY_BTN_OFFSET[1])
+    Quartz.CGWarpMouseCursorPosition(pt)  # сразу наводим на трек
+    _t.sleep(0.2)
+    for n in (1, 2):  # два клика подряд = двойной клик
+        for et in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+            e = Quartz.CGEventCreateMouseEvent(None, et, pt, Quartz.kCGMouseButtonLeft)
+            Quartz.CGEventSetIntegerValueField(e, Quartz.kCGMouseEventClickState, n)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+            _t.sleep(0.04)
+
+
+def _yandex_play_track(name):
+    """Открыть поиск трека в Яндекс Музыке и через паузу нажать Play на первом результате."""
+    subprocess.run(["open", "yandexmusic://search?text=" + requests.utils.quote(name)])
+    threading.Timer(_SEARCH_LOAD_SEC, _click_play_button).start()
+
+
 def _play_song(name):
     name = name.strip(" .,!?«»\"'")
     if not name:
         return "Какую песню включить, сэр?"
-    subprocess.run(["open", "https://music.youtube.com/search?q=" + requests.utils.quote(name)])
-    return f"Ищу песню {name}, сэр."
+    _yandex_play_track(name)
+    return f"Включаю {name}, сэр."
 
 
 def _battery():
@@ -318,14 +366,19 @@ HOME_SCENE_TRIGGERS = ("папочка дома", "папа дома", "я до�
 _suppress_followup = False
 
 
-def _media_play():
-    """Системная media-клавиша Play/Pause (NX_KEYTYPE_PLAY=16).
-    Работает глобально, без фокуса окна — в отличие от нажатия пробела."""
+# Коды системных media-клавиш
+NX_KEYTYPE_PLAY = 16
+NX_KEYTYPE_NEXT = 17
+NX_KEYTYPE_PREV = 18
+
+
+def _media_key(key):
+    """Послать системную media-клавишу (play/next/prev). Работает глобально,
+    без фокуса окна — управляет любым плеером, включая Яндекс Музыку."""
     import Quartz
     from AppKit import NSEvent, NSSystemDefined
-    NX_KEYTYPE_PLAY = 16
     for is_down in (0xA, 0xB):  # key down, затем key up
-        data1 = (NX_KEYTYPE_PLAY << 16) | (is_down << 8)
+        data1 = (key << 16) | (is_down << 8)
         flags = 0xA00 if is_down == 0xA else 0xB00
         ev = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
             NSSystemDefined, (0, 0), flags, 0, 0, None, 8, data1, -1)
@@ -336,13 +389,9 @@ def _home_scene():
     """Сцена прихода домой: мгновенно открывает приложения, затем приветствие и музыка."""
     global _suppress_followup
     _suppress_followup = True  # дальше играет музыка — не слушаем без слова "Джарвис"
-    # Открываем оба приложения СРАЗУ и параллельно (Popen не блокирует) —
-    # реакция мгновенная, ещё до приветствия.
+    # Открываем Trae и включаем нужный трек в Яндекс Музыке (поиск + клик Play).
     subprocess.Popen(["open", "-a", "Trae"])
-    subprocess.Popen(["open", "-a", "Яндекс Музыка"])
-
-    # Play шлём, когда Яндекс Музыка успела подгрузиться (в отдельном потоке).
-    threading.Timer(4.0, _media_play).start()
+    _yandex_play_track("Never Go Away Hoodtrap")
 
     # Приветствие звучит параллельно с открытием приложений.
     speak("Отлично, сэр. Ждал вашего прихода.")
@@ -405,16 +454,16 @@ def handle_command(text):
     if m and any(v in t for v in ("включи", "поставь", "сыграй", "воспроизвед", "найди")):
         return _play_song(m.group(1))
     if "пауз" in t or "останови музык" in t or "стоп музык" in t:
-        _osa('tell application "Music" to pause')
+        _media_key(NX_KEYTYPE_PLAY)  # play/pause — ставит на паузу играющий трек
         return "Пауза."
     if "следующ" in t or "переключи трек" in t or "дальше трек" in t:
-        _osa('tell application "Music" to next track')
+        _media_key(NX_KEYTYPE_NEXT)
         return "Следующий трек."
     if "предыдущ" in t:
-        _osa('tell application "Music" to previous track')
+        _media_key(NX_KEYTYPE_PREV)
         return "Предыдущий трек."
     if "поставь музык" in t or "включи музык" in t or "играй музык" in t:
-        _osa('tell application "Music" to play')
+        _media_key(NX_KEYTYPE_PLAY)
         return "Включаю музыку."
 
     # --- Скриншот ---
