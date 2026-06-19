@@ -1,0 +1,20 @@
+# STT — распознавание речи (faster-whisper, движок CTranslate2 + int8)
+faster-whisper>=1.0
+
+# TTS — основной синтез (Piper, голос ru_RU-dmitri-medium)
+piper-tts>=1.4
+
+# TTS — клонирование голоса JARVIS (опционально, тяжёлая установка)
+# даёт голос оригинального дубляжа для произвольных ответов ИИ
+coqui-tts>=0.27
+
+# Аудио (запись с микрофона, запись wav)
+sounddevice>=0.4
+scipy>=1.10
+numpy>=1.24
+
+# HTTP-запросы к Ollama и погоде
+requests>=2.28
+
+# macOS: системные media-клавиши и клики мыши (Quartz + AppKit)
+pyobjc-framework-Quartz>=9
