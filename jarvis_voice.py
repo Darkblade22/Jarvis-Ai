@@ -1,4 +1,4 @@
-import whisper
+from faster_whisper import WhisperModel
 import subprocess
 import tempfile
 import sounddevice as sd
@@ -12,7 +12,9 @@ import threading
 from datetime import datetime
 
 # "medium" заметно точнее для русского (small плохо слышал команды и имя).
-model = whisper.load_model("medium")
+# faster-whisper (движок CTranslate2 + int8) — на Apple Silicon в разы быстрее
+# CPU-версии openai-whisper при той же точности модели.
+model = WhisperModel("medium", device="cpu", compute_type="int8", cpu_threads=8)
 
 
 FS = 16000  # частота дискретизации (родная для Whisper)
@@ -24,8 +26,10 @@ WAKE_WORDS = (
     "жарвис", "чарвис", "дарвис", "ярвис", "джервис", "джарви", "jarvis",
 )
 
-# Гибкое распознавание имени: дж/ж/ч + (а/е/о) + р + в/б + гласная + (с/з/ц/ш)
-_WAKE_RE = re.compile(r"(дж|ж|ч)[аеоэ]?р[вб][иеыэа]?[сзцш]?")
+# Гибкое распознавание имени: целое слово вида "(дж/ж/ч/д) + а/е/о + рв/рб + гласная + с/з/ц/ш".
+# Гласная и шипящая на конце ОБЯЗАТЕЛЬНЫ + границы слова — иначе ловит обычные слова
+# ("черви", "жребий") и срабатывает на текст песни.
+_WAKE_RE = re.compile(r"\b(дж|ж|ч|д)?[аео]?р[вб][иеыэ][сзцш]\b")
 
 
 def has_wake(text):
@@ -103,14 +107,15 @@ _HINT = ("Джарвис, открой Сафари, открой браузер
 
 
 def transcribe(file):
-    result = model.transcribe(
+    segments, _ = model.transcribe(
         file,
-        language="ru",         # фиксируем русский — убирает ошибки автоопределения
-        fp16=False,            # на CPU/MPS без fp16 стабильнее
-        temperature=0.0,       # детерминированное, более точное распознавание
-        initial_prompt=_HINT,  # биас на имя "Джарвис" и команды
+        language="ru",                    # фиксируем русский — убирает ошибки автоопределения
+        temperature=0.0,                  # детерминированное, более точное распознавание
+        initial_prompt=_HINT,             # биас на имя "Джарвис" и команды
+        beam_size=1,                      # greedy: быстрее всего, для коротких команд достаточно
+        condition_on_previous_text=False, # каждая фраза независима — нет дрейфа контекста
     )
-    return result["text"].strip()
+    return "".join(s.text for s in segments).strip()
 
 
 SYSTEM_PROMPT = (
@@ -145,8 +150,44 @@ def _llm(prompt, system, num_predict=150, temperature=0.5):
     return answer
 
 
+# Память диалога: храним последние реплики, чтобы Джарвис помнил контекст беседы.
+MAX_HISTORY = 12          # ~6 пар "вопрос-ответ"; больше = медленнее и тяжелее
+_history = []             # [{"role": "user"|"assistant", "content": ...}]
+
+
+def reset_history():
+    """Очистить память диалога (например, при завершении разговора)."""
+    _history.clear()
+
+
 def ask_jarvis(text):
-    return _llm(text, SYSTEM_PROMPT)
+    _history.append({"role": "user", "content": text})
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}] + _history
+    try:
+        r = requests.post(
+            "http://localhost:11434/api/chat",
+            json={
+                "model": LLM_MODEL,
+                "messages": messages,
+                "stream": False,
+                "think": False,        # без "размышлений" — иначе ответ ~30-40 сек
+                "options": {"num_predict": 150, "temperature": 0.5},
+            },
+            timeout=60,
+        )
+        answer = r.json().get("message", {}).get("content", "").strip()
+    except Exception as e:
+        print("Ошибка LLM:", e)
+        _history.pop()  # неудачную реплику не храним
+        return "Связь с мозгом потеряна, сэр. Запущен ли Ollama?"
+
+    if "</think>" in answer:  # на случай "think"-моделей
+        answer = answer.split("</think>", 1)[1].strip()
+
+    _history.append({"role": "assistant", "content": answer})
+    if len(_history) > MAX_HISTORY:   # держим память ограниченной
+        del _history[:len(_history) - MAX_HISTORY]
+    return answer
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -269,8 +310,51 @@ _MONTHS = ["января", "февраля", "марта", "апреля", "ма
            "июля", "августа", "сентября", "октября", "ноября", "декабря"]
 
 
+# Фразы-триггеры сцены "пришёл домой"
+HOME_SCENE_TRIGGERS = ("папочка дома", "папа дома", "я дома", "хозяин дома")
+
+# Сцена запустила музыку -> после неё НЕ слушаем без слова-активации
+# (иначе микрофон ловит саму песню и Джарвис отвечает на её слова).
+_suppress_followup = False
+
+
+def _media_play():
+    """Системная media-клавиша Play/Pause (NX_KEYTYPE_PLAY=16).
+    Работает глобально, без фокуса окна — в отличие от нажатия пробела."""
+    import Quartz
+    from AppKit import NSEvent, NSSystemDefined
+    NX_KEYTYPE_PLAY = 16
+    for is_down in (0xA, 0xB):  # key down, затем key up
+        data1 = (NX_KEYTYPE_PLAY << 16) | (is_down << 8)
+        flags = 0xA00 if is_down == 0xA else 0xB00
+        ev = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+            NSSystemDefined, (0, 0), flags, 0, 0, None, 8, data1, -1)
+        Quartz.CGEventPost(0, ev.CGEvent())
+
+
+def _home_scene():
+    """Сцена прихода домой: мгновенно открывает приложения, затем приветствие и музыка."""
+    global _suppress_followup
+    _suppress_followup = True  # дальше играет музыка — не слушаем без слова "Джарвис"
+    # Открываем оба приложения СРАЗУ и параллельно (Popen не блокирует) —
+    # реакция мгновенная, ещё до приветствия.
+    subprocess.Popen(["open", "-a", "Trae"])
+    subprocess.Popen(["open", "-a", "Яндекс Музыка"])
+
+    # Play шлём, когда Яндекс Музыка успела подгрузиться (в отдельном потоке).
+    threading.Timer(4.0, _media_play).start()
+
+    # Приветствие звучит параллельно с открытием приложений.
+    speak("Отлично, сэр. Ждал вашего прихода.")
+    return ""  # уже озвучено внутри — respond() не должен повторять
+
+
 def handle_command(text):
     t = text.lower()
+
+    # --- Сцена "пришёл домой" (проверяем первой) ---
+    if any(p in t for p in HOME_SCENE_TRIGGERS):
+        return _home_scene()
 
     # --- Громкость ---
     if "погромче" in t or "громче" in t:
@@ -429,8 +513,9 @@ def respond(command):
     print("Ты:", command)
     result = handle_command(command)
     if result is not None:
-        print("Jarvis:", result)
-        speak(result)
+        if result:  # пустая строка = действие уже само озвучилось (напр. сцена)
+            print("Jarvis:", result)
+            speak(result)
         return
     if any(tr in command.lower() for tr in AGENT_TRIGGERS):
         run_agent(command)
@@ -464,6 +549,11 @@ while True:
     else:
         respond(command)
 
+    # После музыкальной сцены не входим в непрерывный диалог — иначе реагируем на песню.
+    if _suppress_followup:
+        _suppress_followup = False
+        continue
+
     # 🗣️ НЕПРЕРЫВНЫЙ ДИАЛОГ: дальше слушаем без слова-активации
     while True:
         followup = listen_utterance(max_seconds=8)  # тишина 8 сек -> конец диалога
@@ -477,6 +567,7 @@ while True:
         flow = ftext.lower()
         if any(s in flow for s in STOP_WORDS):
             speak("Всегда к вашим услугам, сэр.")
+            reset_history()  # разговор окончен — забываем контекст
             break
         if has_wake(flow):  # снова назвали имя — просто убираем
             ftext = strip_wake_word(ftext)
