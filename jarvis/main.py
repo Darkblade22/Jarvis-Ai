@@ -84,10 +84,12 @@ def _listen_and_transcribe(max_seconds=None, silence_sec=None, wake_filter=False
     WAKE_FAST_MODEL, фраза сначала прогоняется через быструю модель; medium
     включается только когда услышано имя (экономит CPU на «не-Джарвис» фразах).
     """
-    audio = listen_utterance(
-        max_seconds=max_seconds if max_seconds is not None else None,
-        silence_sec=silence_sec if silence_sec is not None else None,
-    )
+    kwargs = {}
+    if max_seconds is not None:
+        kwargs["max_seconds"] = max_seconds
+    if silence_sec is not None:
+        kwargs["silence_sec"] = silence_sec
+    audio = listen_utterance(**kwargs)
     if not audio:
         return "", None
     if wake_filter and WAKE_FAST_MODEL:
