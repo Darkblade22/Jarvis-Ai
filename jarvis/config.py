@@ -198,7 +198,7 @@ SLEEP_REMINDER_HOUR = 23     # час, после которого напоми�
 # --- TTS: параметры XTTS для естественности ---
 # True = использовать только системный say (мгновенный отклик, без синтеза).
 # False = саундборд -> XTTS -> Piper -> say (качественнее, но ~3-5 сек на синтез).
-TTS_USE_SAY_ONLY = True
+TTS_USE_SAY_ONLY = False
 TTS_SAY_VOICE = "Milena"  # русский голос macOS; None = системный дефолт
 TTS_SAY_RATE = 180        # слов в минуту (дефолт ~175)
 
