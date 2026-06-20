@@ -18,7 +18,8 @@ import threading
 
 from .config import (
     HERE, PACK_DIR, PIPER_MODEL, SOUNDBOARD, XTTS_REFS,
-    XTTS_TEMPERATURE, XTTS_LENGTH_PENALTY, XTTS_SPEED, TTS_TRIM_SILENCE,
+    TTS_TRIM_SILENCE, TTS_USE_SAY_ONLY, TTS_SAY_VOICE, TTS_SAY_RATE,
+    XTTS_TEMPERATURE, XTTS_LENGTH_PENALTY, XTTS_SPEED,
 )
 
 log = logging.getLogger("jarvis.tts")
@@ -84,8 +85,14 @@ def _put_cache(text, wav_path):
 
 
 def load_xtts():
-    """Загрузить модель XTTS один раз при старте (иначе первый ответ ~16 сек)."""
+    """Загрузить модель XTTS один раз при старте.
+
+    Пропускается если TTS_USE_SAY_ONLY=True — экономит ~16 сек при запуске.
+    """
     global _xtts
+    if TTS_USE_SAY_ONLY:
+        log.info("TTS: режим «только say» — XTTS не загружается")
+        return
     try:
         from TTS.api import TTS
         _xtts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to("cpu")
@@ -286,7 +293,10 @@ def _trim_silence(wav_path):
 
 
 def speak(text):
-    """Озвучить текст. Порядок: точный клип -> XTTS -> Piper -> say.
+    """Озвучить текст. Порядок зависит от TTS_USE_SAY_ONLY:
+
+    True  — саундборд -> say (мгновенно, без синтеза)
+    False — саундборд -> XTTS -> Piper -> say (качественнее, но медленнее)
 
     Блокирует до конца проигрывания, но может быть прерван через stop_speaking().
     """
@@ -296,14 +306,18 @@ def speak(text):
     clip = SOUNDBOARD.get(text.strip().lower())
     if clip and _play_clip(clip):
         return
-    # 2) XTTS-клон голосом JARVIS (если модель загружена)
+    # 2) режим «только say» — мгновенный отклик
+    if TTS_USE_SAY_ONLY:
+        _play_say(text)
+        return
+    # 3) XTTS-клон голосом JARVIS (если модель загружена)
     if _xtts is not None:
         try:
             _xtts_speak(text)
             return
         except Exception as e:
             log.warning("Ошибка XTTS, fallback на Piper: %s", e)
-    # 3) запасной синтез Piper, затем системный say
+    # 4) запасной синтез Piper, затем системный say
     try:
         _piper_speak(text)
     except Exception as e:
@@ -312,10 +326,16 @@ def speak(text):
 
 
 def _play_say(text):
-    """Системный say как последний fallback (тоже прерываемый)."""
+    """Системный say (прерываемый). Использует русский голос Milena если задан."""
     global _playing_proc
+    cmd = ["say"]
+    if TTS_SAY_VOICE:
+        cmd += ["-v", TTS_SAY_VOICE]
+    if TTS_SAY_RATE:
+        cmd += ["-r", str(TTS_SAY_RATE)]
+    cmd.append(text)
     with _playing_lock:
-        _playing_proc = subprocess.Popen(["say", text])
+        _playing_proc = subprocess.Popen(cmd)
     try:
         _playing_proc.wait()
     finally:
@@ -344,17 +364,25 @@ def wait_speaking(timeout=None):
 
 
 def speak_streaming_parallel(sentences):
-    """Озвучить список предложений с параллельным синтезом.
+    """Озвучить список предложений.
 
-    Пока проигрывается предложение N, синтезируется N+1.
-    Сокращает общую задержку: первое предложение звучит сразу после синтеза,
-    остальные — почти без паузы.
+    В режиме TTS_USE_SAY_ONLY — просто озвучивает каждое через say по очереди
+    (мгновенно, без синтеза).
 
-    sentences: список строк (предложения).
+    В режиме XTTS/Piper — пока проигрывается N, синтезируется N+1.
     """
     if not sentences:
         return
 
+    # Простой режим: say по предложениям
+    if TTS_USE_SAY_ONLY:
+        for sentence in sentences:
+            if sentence.strip():
+                log.info("Jarvis: %s", sentence)
+                _play_say(sentence)
+        return
+
+    # Полный режим с параллельным синтезом
     import queue
     sync_q = queue.Queue(maxsize=2)  # буфер на 1 вперёд
 
