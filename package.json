@@ -16,28 +16,45 @@
     "setup": "node jarvis-launcher.js setup",
     "test": "node --test tests/test_*.js",
     "test:verbose": "node --test --reporter=spec tests/test_*.js",
+    "test:ci": "node --test tests/test_agent.js tests/test_assistant.js tests/test_geo.js tests/test_history.js tests/test_memory.js tests/test_sanitize.js tests/test_screen.js tests/test_security.js tests/test_tools.js tests/test_wake.js",
+    "lint": "eslint .",
     "migrate": "node migrate-data.js",
-    "autostart": "node jarvis-launcher.js autostart"
+    "autostart": "node jarvis-launcher.js autostart",
+    "dist": "electron-builder --mac"
   },
   "dependencies": {
-    "@mozilla/readability": "^0.5.0",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "hnswlib-node": "^3.0.0",
-    "jsdom": "^29.1.1",
-    "playwright": "^1.48.0",
-    "rss-parser": "^3.13.0",
-    "turndown": "^7.2.0",
-    "winston": "^3.14.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "electron": "^42.0.0"
+    "@eslint/js": "^9.15.0",
+    "electron": "^42.4.1",
+    "electron-builder": "^25.1.8",
+    "eslint": "^9.15.0"
   },
   "engines": {
     "node": ">=18.0.0"
   },
-  "devDependencies": {
-    "electron": "^42.4.1"
+  "build": {
+    "appId": "com.jarvis.assistant",
+    "productName": "J.A.R.V.I.S.",
+    "files": [
+      "**/*",
+      "!jarvis/**",
+      "!tests/**",
+      "!**/__pycache__/**",
+      "!.tts_cache/**",
+      "!memory/**",
+      "!**/*.md"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": ["dmg"],
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false
+    },
+    "//": "Для реальной раздачи нужны Developer ID (CSC_LINK/CSC_KEY_PASSWORD) и notarization (APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID). Python-сайдкары и onnx-модель пока бандлятся не автоматически — см. Этап 6."
   }
 }

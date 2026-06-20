@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { STORE_FILE, FACTS_FILE, MEMORY_DIR } from './config.js';
+import { writeJsonAtomic } from './fsutil.js';
 
 let _store = null;
 
@@ -25,11 +26,10 @@ function load() {
 function save() {
   const s = load();
   try {
-    mkdirSync(MEMORY_DIR, { recursive: true });
-    writeFileSync(STORE_FILE, JSON.stringify({
+    writeJsonAtomic(STORE_FILE, {
       projects: s.projects, clients: s.clients, goals: s.goals, tasks: s.tasks, prefs: s.prefs,
-    }, null, 2), 'utf8');
-    writeFileSync(FACTS_FILE, JSON.stringify(s.facts, null, 2), 'utf8');
+    });
+    writeJsonAtomic(FACTS_FILE, s.facts);
   } catch (err) {
     console.error('[memory] save error:', err.message);
   }

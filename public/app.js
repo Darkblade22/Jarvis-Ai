@@ -20,6 +20,13 @@ const settingsBtn = document.getElementById('settings-btn');
 const settingsOverlay = document.getElementById('settings-overlay');
 const settingsClose = document.getElementById('settings-close');
 
+const TOKEN = (typeof window !== 'undefined' && window.__JARVIS_TOKEN__) || '';
+
+function apiFetch(url, opts = {}) {
+  const headers = { ...(opts.headers || {}), 'X-Jarvis-Token': TOKEN };
+  return fetch(url, { ...opts, headers });
+}
+
 let ws = null;
 let wsConnected = false;
 let reconnectTimer = null;
@@ -67,7 +74,7 @@ function loadConversationLocal() {
 function connect() {
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${protocol}//${location.host}/ws`);
+  ws = new WebSocket(`${protocol}//${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
 
   ws.onopen = () => {
     wsConnected = true;
@@ -207,7 +214,7 @@ function sendText(text) {
     ws.send(JSON.stringify({ type: 'chat', text }));
   } else {
     // REST fallback
-    fetch('/api/chat', {
+    apiFetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
@@ -335,7 +342,7 @@ resetBtn.addEventListener('click', () => {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'reset_history' }));
   } else {
-    fetch('/api/memory/reset', { method: 'POST' })
+    apiFetch('/api/memory/reset', { method: 'POST' })
       .then(() => {
         messages.innerHTML = '';
         addMessage('Контекст очищен, сэр.', 'jarvis');
@@ -381,7 +388,7 @@ document.addEventListener('keydown', (e) => {
 // === Settings ===
 settingsBtn.addEventListener('click', async () => {
   settingsOverlay.classList.remove('hidden');
-  const res = await fetch('/api/status');
+  const res = await apiFetch('/api/status');
   const data = await res.json();
   const modelSelect = document.getElementById('set-model');
   modelSelect.innerHTML = '';
@@ -405,7 +412,7 @@ settingsOverlay.addEventListener('click', (e) => {
 
 async function loadSettings() {
   try {
-    const res = await fetch('/api/settings');
+    const res = await apiFetch('/api/settings');
     const s = await res.json();
     const modelSelect = document.getElementById('set-model');
     if (modelSelect && s.llm_model) {

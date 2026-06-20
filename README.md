@@ -163,7 +163,7 @@ brew install sox ffmpeg yt-dlp
 pip3 install faster-whisper piper-tts
 
 # 2. Модели Ollama
-ollama pull qwen3.5:9b
+ollama pull qwen2.5:7b
 
 # 3. Голос Piper
 BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium"
@@ -231,7 +231,7 @@ Jarvis будет автоматически запускаться при вх�
 
 ### 3. Локальные модели Ollama
 ```sh
-ollama pull qwen3.5:9b           # основная LLM
+ollama pull qwen2.5:7b           # основная LLM
 ollama pull qwen2.5-coder:7b     # код-агент
 ollama pull llava:7b             # vision (анализ скриншотов)
 ollama pull nomic-embed-text     # embeddings (векторная память)
@@ -276,7 +276,7 @@ npm test
 ```
 Браузер (WebRTC)  ←──WebSocket──→  server.js  ←──HTTP──→  Ollama (LLM)
      ↓                                   ↓                      ↓
-  микрофон                          tools.js (62)          qwen3.5:9b
+  микрофон                          tools.js (62)          qwen2.5:7b
   аудио стрим                       commands.js            llava (vision)
   текстовый чат                     tts.js (озвучка)       nomic-embed
                                      sidecars (STT/TTS)

@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIALOG_FILE, MEMORY_DIR, MAX_HISTORY, SYSTEM_PROMPT } from './config.js';
 import { generate, stripThink } from './llm.js';
+import { writeJsonAtomic } from './fsutil.js';
 
 const COMPRESS_OVERFLOW = 4;
 let _history = [];
@@ -9,8 +10,7 @@ let _compressedSummary = '';
 
 function persist() {
   try {
-    mkdirSync(MEMORY_DIR, { recursive: true });
-    writeFileSync(DIALOG_FILE, JSON.stringify(_history, null, 2), 'utf8');
+    writeJsonAtomic(DIALOG_FILE, _history);
   } catch (err) {
     console.error('[history] persist error:', err.message);
   }

@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { osa, osaMulti } from './osa.js';
 import { now } from './geo.js';
 import { MONTHS_RU, DEFAULT_TIMEZONE } from './config.js';
-import { escapeJsString, sanitizeSelector } from './sanitize.js';
+import { escapeJsString, sanitizeSelector, escapeAppleScript } from './sanitize.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -50,7 +50,7 @@ export async function searchGoogle(query) {
 export async function executeJs(jsCode, browser = null) {
   browser = browser || await getActiveBrowser();
   if (!browser) return '';
-  const escaped = jsCode.replace(/"/g, '\\"');
+  const escaped = escapeAppleScript(jsCode);
   if (browser === 'Safari') {
     return osa(`tell application "Safari" to do JavaScript "${escaped}" in front document`);
   }

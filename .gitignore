@@ -15,7 +15,6 @@ node_modules/
 .env
 .jarvis.log
 .jarvis.pid
-package-lock.json
 
 # === Данные (память, диалоги, кэш) ===
 memory/

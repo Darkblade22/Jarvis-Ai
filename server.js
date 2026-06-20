@@ -1,13 +1,14 @@
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 
 import { PORT, SYSTEM_PROMPT, USE_TOOL_CALLING, STOP_WORDS, LLM_MODEL } from './src/config.js';
-import { isAvailable, listModels, chatStream, stripThink, chat } from './src/llm.js';
+import { isAvailable, listModels, chatStream, stripThink, chat, setActiveModel } from './src/llm.js';
 import { loadHistory, getHistory, resetHistory, getCompressedSummary, saveHistory, addToHistory } from './src/history.js';
 import { handleCommand } from './src/commands.js';
 import { askWithTools, getToolCount, getRelevantTools, execute } from './src/tools.js';
@@ -17,7 +18,7 @@ import { state } from './src/state.js';
 import * as screen from './src/screen.js';
 import { speak, stopSpeaking, speakStreamingParallel, pregenerate } from './src/tts.js';
 import { hasWake, stripWakeWord, listenAndTranscribe, cleanup, transcribe } from './src/audio.js';
-import { startSTT, startTTS, stopAll as stopSidecars } from './src/sidecars.js';
+import { startSTT, startTTS, stopAll as stopSidecars, waitForSidecar } from './src/sidecars.js';
 import * as wellness from './src/wellness.js';
 import * as briefing from './src/briefing.js';
 import * as assistant from './src/assistant.js';
@@ -31,7 +32,46 @@ const app = express();
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
+// === Локальная авторизация ===
+// Токен генерируется при каждом старте и внедряется в index.html.
+// Защищает /api/* и WebSocket от других локальных процессов и (вместе с bind
+// на 127.0.0.1 + проверкой Host) от доступа по сети и DNS-rebinding.
+const API_TOKEN = randomBytes(24).toString('hex');
+
+function isLocalHost(host) {
+  if (!host) return false;
+  const h = String(host).split(':')[0].toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+// Анти-DNS-rebinding: принимаем запросы только с локальным Host.
+app.use((req, res, next) => {
+  if (!isLocalHost(req.headers.host)) {
+    return res.status(403).json({ error: 'forbidden host' });
+  }
+  next();
+});
+
 app.use(express.json({ limit: '10mb' }));
+
+// Health-probe без токена (используется electron-main для проверки готовности).
+app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// index.html отдаём с внедрённым токеном (до express.static).
+function serveIndex(req, res) {
+  try {
+    let html = readFileSync(join(ROOT, 'public', 'index.html'), 'utf8');
+    html = html.replace('</head>',
+      `  <script>window.__JARVIS_TOKEN__=${JSON.stringify(API_TOKEN)};</script>\n</head>`);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch {
+    res.status(500).send('index load error');
+  }
+}
+app.get('/', serveIndex);
+app.get('/index.html', serveIndex);
+
 app.use(express.static(join(ROOT, 'public'), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('manifest.json')) {
@@ -39,6 +79,13 @@ app.use(express.static(join(ROOT, 'public'), {
     }
   },
 }));
+
+// Токен обязателен для всех /api/* (кроме /api/health выше).
+app.use('/api', (req, res, next) => {
+  const token = req.headers['x-jarvis-token'] || req.query.token;
+  if (token !== API_TOKEN) return res.status(401).json({ error: 'unauthorized' });
+  next();
+});
 
 const SENTENCE_END = /[.!?…\n]/;
 
@@ -74,7 +121,7 @@ app.post('/api/chat', async (req, res) => {
     res.json(result);
   } catch (err) {
     console.error('[server] chat error:', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
 
@@ -86,6 +133,10 @@ app.post('/api/chat/stream', async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
 
+  // Отмена генерации, если клиент закрыл соединение (экономия CPU локальной модели).
+  const ac = new AbortController();
+  req.on('close', () => ac.abort());
+
   try {
     const ctx = buildContextPrompt();
     const messages = [
@@ -95,7 +146,7 @@ app.post('/api/chat/stream', async (req, res) => {
     ];
 
     let full = '';
-    for await (const chunk of chatStream(messages)) {
+    for await (const chunk of chatStream(messages, { signal: ac.signal })) {
       full += chunk;
       res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
     }
@@ -105,7 +156,8 @@ app.post('/api/chat/stream', async (req, res) => {
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (err) {
-    res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+    console.error('[server] stream error:', err.message);
+    res.write(`data: ${JSON.stringify({ error: 'Ошибка обработки запроса' })}\n\n`);
     res.end();
   }
 });
@@ -263,7 +315,14 @@ function splitSentences(text) {
 const clients = new Set();
 const _pendingConfirms = new Map();
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  // Авторизация WS: токен в query + локальный Host (защита от сторонних подключений).
+  let token = '';
+  try { token = new URL(req.url, 'http://localhost').searchParams.get('token') || ''; } catch {}
+  if (!isLocalHost(req.headers.host) || token !== API_TOKEN) {
+    try { ws.close(1008, 'unauthorized'); } catch {}
+    return;
+  }
   clients.add(ws);
   console.log('[ws] client connected, total:', clients.size);
 
@@ -434,6 +493,15 @@ export async function startServer() {
   } else {
     const models = await listModels();
     console.log('✅ Ollama:', models.join(', ') || '(нет моделей)');
+    // Fallback: если сконфигурированной модели нет в Ollama — берём доступную,
+    // чтобы ассистент не оставался без «мозга» из-за неверного тега в .env.
+    if (models.length && !models.includes(LLM_MODEL)) {
+      const pick = models.find(m => m.startsWith('qwen') && !m.includes('embed') && !m.includes('coder'))
+        || models.find(m => !m.includes('embed') && !m.includes('llava') && !m.includes('coder'))
+        || models[0];
+      setActiveModel(pick);
+      console.warn(`⚠️  Модель «${LLM_MODEL}» не найдена в Ollama. Использую «${pick}».`);
+    }
   }
 
   loadHistory();
@@ -442,6 +510,11 @@ export async function startServer() {
 
   startSTT();
   startTTS();
+  // Проверяем готовность голосовых сайдкаров в фоне (не блокируя старт сервера).
+  Promise.all([waitForSidecar('stt', 15000), waitForSidecar('tts', 15000)]).then(([stt, tts]) => {
+    if (!stt) console.warn('⚠️  STT (распознавание речи) недоступен — проверьте python3 и faster-whisper.');
+    if (!tts) console.warn('⚠️  TTS-сайдкар недоступен — голос пойдёт через резерв (Piper/say).');
+  }).catch(() => {});
 
   wellness.start(speak);
   briefing.startBriefingCheck(speak);
@@ -449,7 +522,7 @@ export async function startServer() {
   // Pregenerate common JARVIS phrases in background
   setTimeout(() => pregenerate().catch(() => {}), 8000);
 
-  server.listen(PORT, () => {
+  server.listen(PORT, '127.0.0.1', () => {
     console.log(`\n🟢 J.A.R.V.I.S. сервер запущен: http://localhost:${PORT}`);
     console.log(`   WebSocket: ws://localhost:${PORT}/ws`);
     console.log(`   Инструментов: ${getToolCount()}`);

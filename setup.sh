@@ -94,12 +94,12 @@ echo ""
 echo -e "  ${BOLD}Модели Ollama:${RESET}"
 
 # Основная модель (обязательно)
-if curl -s http://localhost:11434/api/tags | grep -q "qwen3.5:9b"; then
-    print_ok "qwen3.5:9b (основная LLM)"
+if curl -s http://localhost:11434/api/tags | grep -q "qwen2.5:7b"; then
+    print_ok "qwen2.5:7b (основная LLM)"
 else
-    echo -e "  ${YELLOW}Загрузка qwen3.5:9b (≈5GB)...${RESET}"
-    ollama pull qwen3.5:9b
-    print_ok "qwen3.5:9b загружена"
+    echo -e "  ${YELLOW}Загрузка qwen2.5:7b (≈5GB)...${RESET}"
+    ollama pull qwen2.5:7b
+    print_ok "qwen2.5:7b загружена"
 fi
 
 # Опциональные модели

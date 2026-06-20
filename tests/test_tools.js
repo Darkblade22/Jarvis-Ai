@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { getToolCount, getToolNames, getRelevantTools, TOOLS } from '../src/tools.js';
 
 describe('tools', () => {
-  it('has 62 tools', () => {
-    assert.equal(getToolCount(), 62);
+  it('has 59 tools', () => {
+    assert.equal(getToolCount(), 59);
   });
 
   it('all tool names are unique', () => {
@@ -25,7 +25,11 @@ describe('tools', () => {
     const names = getToolNames();
     assert.ok(names.includes('browser_navigate'));
     assert.ok(names.includes('browser_click'));
-    assert.ok(names.includes('browser_evaluate'));
+  });
+
+  it('does NOT expose browser_evaluate (security: arbitrary JS / RCE)', () => {
+    const names = getToolNames();
+    assert.ok(!names.includes('browser_evaluate'));
   });
 
   it('includes new vision tools', () => {
@@ -45,12 +49,6 @@ describe('tools', () => {
     const names = getToolNames();
     assert.ok(names.includes('search_memory'));
     assert.ok(names.includes('forget_topic'));
-  });
-
-  it('includes new autopilot tools', () => {
-    const names = getToolNames();
-    assert.ok(names.includes('start_autopilot'));
-    assert.ok(names.includes('get_autopilot_status'));
   });
 
   it('includes send_email', () => {

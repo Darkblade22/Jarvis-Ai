@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSy
 import { homedir } from 'node:os';
 import { join, extname } from 'node:path';
 import { osa, notify as _notify } from './osa.js';
+import { speak } from './tts.js';
 import { state } from './state.js';
 import { APPS, MONTHS_RU, PLAY_BTN_OFFSET, SEARCH_LOAD_SEC, DEFAULT_TIMEZONE } from './config.js';
 import { now, weather as getWeather, getCity } from './geo.js';
@@ -14,7 +15,7 @@ import * as calendarMail from './calendar-mail.js';
 import * as youtube from './youtube.js';
 import * as browserAgent from './browser-agent.js';
 import * as screen from './screen.js';
-import { escapeAppleScript } from './sanitize.js';
+import { escapeAppleScript, safeResolvePath } from './sanitize.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -50,16 +51,16 @@ export async function openApp(t) {
 const _activeTimers = [];
 
 export function setTimer(minutes) {
+  const mins = Math.max(0, parseInt(minutes, 10) || 0);
   const timer = setTimeout(() => {
     const idx = _activeTimers.indexOf(timer);
     if (idx >= 0) _activeTimers.splice(idx, 1);
-  }, minutes * 60 * 1000);
+    _notify('J.A.R.V.I.S.', `Таймер на ${mins} мин завершён, сэр.`);
+    speak('Сэр, таймер завершён.');
+  }, mins * 60 * 1000);
   timer.unref?.();
   _activeTimers.push(timer);
-  return `Таймер на ${minutes} минут установлен, сэр.`;
-}
-
-function timerDone(minutes) {
+  return `Таймер на ${mins} минут установлен, сэр.`;
 }
 
 export function cancelTimer() {
@@ -89,7 +90,10 @@ export function setReminder(t) {
   const timer = setTimeout(() => {
     const idx = _activeReminders.indexOf(timer);
     if (idx >= 0) _activeReminders.splice(idx, 1);
+    _notify('Напоминание', msg);
+    speak(`Сэр, напоминание: ${msg}.`);
   }, seconds * 1000);
+  timer.unref?.();
   _activeReminders.push(timer);
   return `Напомню через ${label}: ${msg}, сэр.`;
 }
@@ -114,7 +118,8 @@ export async function getBattery() {
 
 // --- Файловые операции ---
 export function listDir(path = '~') {
-  const expanded = path.replace(/^~/, homedir());
+  const expanded = safeResolvePath(path);
+  if (!expanded) return `Доступ к каталогу ${path} запрещён, сэр.`;
   try {
     if (!existsSync(expanded) || !statSync(expanded).isDirectory()) {
       return `Каталог ${path} не найден, сэр.`;
@@ -128,7 +133,8 @@ export function listDir(path = '~') {
 }
 
 export function readFile(path, maxChars = 500) {
-  const expanded = path.replace(/^~/, homedir());
+  const expanded = safeResolvePath(path);
+  if (!expanded) return `Доступ к файлу ${path} запрещён, сэр.`;
   try {
     if (!existsSync(expanded) || !statSync(expanded).isFile()) {
       return `Файл ${path} не найден, сэр.`;
@@ -142,7 +148,8 @@ export function readFile(path, maxChars = 500) {
 }
 
 export function writeFile(path, content) {
-  const expanded = path.replace(/^~/, homedir());
+  const expanded = safeResolvePath(path);
+  if (!expanded) return `Запись в ${path} запрещена, сэр.`;
   try {
     writeFileSync(expanded, content, 'utf8');
     return `Сохранено в ${path}, сэр.`;
@@ -400,7 +407,7 @@ command(async (t) => {
   const text = m[1].trim().replace(/[ ,.!?]+$/g, '');
   await osa('tell application "Notes" to activate');
   if (text) {
-    const escaped = text.replace(/"/g, '\\"');
+    const escaped = escapeAppleScript(text);
     await osa(`tell application "Notes"\ntell account "iCloud"\nmake new note with data "${escaped}"\nend tell\nend tell`);
   }
   return text ? 'Заметка создана, сэр.' : 'Открываю заметки, сэр.';

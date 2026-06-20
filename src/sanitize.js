@@ -1,3 +1,30 @@
+import { homedir } from 'node:os';
+import { resolve, sep } from 'node:path';
+
+const HOME = homedir();
+
+// Чувствительные пути внутри $HOME — запрещены для чтения/записи через инструменты.
+const BLOCKED_SUBPATHS = [
+  '/.ssh', '/.aws', '/.gnupg', '/.config', '/.npmrc', '/.netrc', '/.docker',
+  '/.zshrc', '/.bashrc', '/.zprofile', '/.bash_profile', '/.profile', '/.gitconfig',
+  '/library/keychains', '/library/launchagents', '/library/launchdaemons',
+  '/library/cookies', '/library/application support/google',
+];
+
+// Безопасное разрешение пути для файловых инструментов.
+// Разрешает только пути внутри $HOME и вне чувствительных каталогов.
+// Возвращает абсолютный путь или null (доступ запрещён).
+export function safeResolvePath(p) {
+  if (!p || typeof p !== 'string') return null;
+  const expanded = p.startsWith('~') ? HOME + p.slice(1) : p;
+  let abs;
+  try { abs = resolve(expanded); } catch { return null; }
+  if (abs !== HOME && !abs.startsWith(HOME + sep)) return null;
+  const rel = abs.slice(HOME.length).toLowerCase();
+  if (BLOCKED_SUBPATHS.some(b => rel === b || rel.startsWith(b + '/'))) return null;
+  return abs;
+}
+
 export function escapeShell(arg) {
   if (arg == null) return "''";
   return "'" + String(arg).replace(/'/g, "'\\''") + "'";

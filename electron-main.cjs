@@ -13,6 +13,8 @@ let tray = null;
 let serverProcess = null;
 let serverReady = false;
 let restartTimer = null;
+let restartAttempts = 0;
+const MAX_RESTART_ATTEMPTS = 6;
 
 // === Поиск node ===
 
@@ -66,9 +68,16 @@ function startServer() {
       serverProcess = null;
       serverReady = false;
 
-      // Авто-перезапуск через 2 секунды (если не выходим)
+      // Авто-перезапуск с экспоненциальным backoff и лимитом попыток.
       if (!app.isQuitting) {
-        console.log('[electron] Auto-restarting server in 2s...');
+        if (restartAttempts >= MAX_RESTART_ATTEMPTS) {
+          console.error('[electron] Сервер постоянно падает — авто-перезапуск остановлен.');
+          if (tray) tray.setToolTip('J.A.R.V.I.S. — сервер не запускается');
+          return;
+        }
+        const delay = Math.min(30000, 2000 * Math.pow(2, restartAttempts));
+        restartAttempts++;
+        console.log(`[electron] Авто-перезапуск через ${delay}ms (попытка ${restartAttempts}/${MAX_RESTART_ATTEMPTS})...`);
         restartTimer = setTimeout(() => {
           startServer().then(() => {
             console.log('[electron] Server restarted');
@@ -76,7 +85,7 @@ function startServer() {
               mainWindow.webContents.reload();
             }
           }).catch(() => {});
-        }, 2000);
+        }, delay);
       }
     });
 
@@ -88,10 +97,11 @@ function startServer() {
     let attempts = 0;
     const maxAttempts = 40;
     const checkInterval = setInterval(() => {
-      const req = http.get(`${SERVER_URL}/api/status`, (res) => {
+      const req = http.get(`${SERVER_URL}/api/health`, (res) => {
         if (res.statusCode === 200) {
           clearInterval(checkInterval);
           serverReady = true;
+          restartAttempts = 0; // успешный старт — сбрасываем счётчик попыток
           updateTray();
           resolve();
         }
