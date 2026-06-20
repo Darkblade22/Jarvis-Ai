@@ -1,0 +1,35 @@
+#!/usr/bin/env osascript
+-- J.A.R.V.I.S. — Desktop App (Electron)
+
+on run
+    set myPath to POSIX path of (path to me as text)
+    set appBundlePath to (do shell script "echo '" & myPath & "' | sed 's|/Contents/MacOS/.*||'")
+    set jarvisDir to (do shell script "dirname '" & appBundlePath & "'")
+    set scriptPath to (appBundlePath & "/Contents/MacOS/launch.sh")
+    
+    -- Очищаем старые процессы
+    try
+        do shell script "lsof -ti:3000 -ti:9100 -ti:9101 2>/dev/null | xargs kill -9 2>/dev/null; sleep 1"
+    end try
+    
+    -- Запускаем launch.sh (он запустит Electron или fallback на браузер)
+    do shell script "/bin/bash '" & scriptPath & "' > '" & jarvisDir & "/.jarvis.log' 2>&1 &"
+    
+    -- Ждём появления окна (максимум 30 сек)
+    delay 5
+    
+    -- Проверяем что сервер работает
+    try
+        do shell script "curl -s http://localhost:3000/api/status > /dev/null 2>&1"
+        do shell script "osascript -e 'display notification \"Запущен и готов к работе, сэр.\" with title \"J.A.R.V.I.S.\"'"
+    on error
+        -- Возможно ещё загружается
+        delay 10
+        try
+            do shell script "curl -s http://localhost:3000/api/status > /dev/null 2>&1"
+            do shell script "osascript -e 'display notification \"Запущен и готов к работе, сэр.\" with title \"J.A.R.V.I.S.\"'"
+        on error
+            display dialog "Не удалось запустить J.A.R.V.I.S. Проверьте лог: " & jarvisDir & "/.jarvis.log" with title "J.A.R.V.I.S." buttons {"OK"} default button 1
+        end try
+    end try
+end run

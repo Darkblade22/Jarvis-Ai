@@ -1,21 +1,34 @@
-# Большие модели голоса (скачиваются отдельно — см. README)
+# === Модели и аудио ===
 *.onnx
-
-# Пак голоса JARVIS (аудио из фильма — не для git)
-jarvis-voice-pack_18e46ae9e3_VSTHEMES-ORG/
-
-# Аудио и временные файлы
 *.wav
 *.bak
+
+# === Пак голоса JARVIS ===
+jarvis-voice-pack_18e46ae9e3_VSTHEMES-ORG/
+
+# === Python (старая версия) ===
 __pycache__/
 *.pyc
 
-# Память диалога (сохраняется между сессиями)
+# === Node.js ===
+node_modules/
+.env
+.jarvis.log
+.jarvis.pid
+package-lock.json
+
+# === Данные (память, диалоги, кэш) ===
+memory/
+.tts_cache/
 .jarvis_memory.json
 .jarvis_memory_store.json
 .jarvis_briefing_state.json
 .jarvis_work_log.json
-.tts_cache/
 
-# macOS
+# === macOS ===
 .DS_Store
+
+# === IDE ===
+.idea/
+.vscode/
+*.swp

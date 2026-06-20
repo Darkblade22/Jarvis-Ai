@@ -1,0 +1,43 @@
+{
+  "name": "jarvis",
+  "version": "2.0.0",
+  "description": "J.A.R.V.I.S. — персональный ИИ-помощник (Node.js)",
+  "type": "module",
+  "main": "electron-main.cjs",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "electron": "electron .",
+    "app": "node jarvis-launcher.js app",
+    "launch": "node jarvis-launcher.js start",
+    "stop": "node jarvis-launcher.js stop",
+    "status": "node jarvis-launcher.js status",
+    "restart": "node jarvis-launcher.js restart",
+    "setup": "node jarvis-launcher.js setup",
+    "test": "node --test tests/test_*.js",
+    "test:verbose": "node --test --reporter=spec tests/test_*.js",
+    "migrate": "node migrate-data.js",
+    "autostart": "node jarvis-launcher.js autostart"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.5.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "hnswlib-node": "^3.0.0",
+    "jsdom": "^29.1.1",
+    "playwright": "^1.48.0",
+    "rss-parser": "^3.13.0",
+    "turndown": "^7.2.0",
+    "winston": "^3.14.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^42.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "electron": "^42.4.1"
+  }
+}
