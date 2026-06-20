@@ -1,7 +1,8 @@
 """Актуальные новости через RSS-фиды.
 
 Категории: ИИ, нейросети, технологии, IT-индустрия, стартапы, бизнес.
-Кэширование на NEWS_CACHE_SEC секунд, чтобы не spam-ить RSS при каждом запросе.
+Фильтрация: только релевантные статьи по ключевым словам, мусор отсекается.
+Кэширование на NEWS_CACHE_SEC секунд.
 """
 import logging
 import time
@@ -9,15 +10,30 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-from .config import NEWS_CACHE_SEC, NEWS_MAX_ITEMS, NEWS_RSS_FEEDS
+from .config import (
+    NEWS_BLOCKLIST, NEWS_CACHE_SEC, NEWS_KEYWORDS,
+    NEWS_MAX_ITEMS, NEWS_RSS_FEEDS,
+)
 
 log = logging.getLogger("jarvis.news")
 
 _cache = {"time": 0, "text": ""}
 
 
+def _is_relevant(title):
+    """Подходит ли заголовок под наши категории (ИИ/IT/бизнес/технологии)."""
+    low = title.lower()
+    # Сначала проверяем блок-лист — если есть стоп-слово, отбрасываем
+    if any(bl in low for bl in NEWS_BLOCKLIST):
+        return False
+    # Потом проверяем наличие хотя бы одного ключевого слова
+    if any(kw in low for kw in NEWS_KEYWORDS):
+        return True
+    return False
+
+
 def _fetch_feed(url):
-    """Скачать и распарсить один RSS-фид. Возвращает список (title, category)."""
+    """Скачать и распарсить один RSS-фид. Возвращает отфильтрованные заголовки."""
     try:
         r = requests.get(url, timeout=8,
                          headers={"User-Agent": "Jarvis/1.0"})
@@ -27,7 +43,7 @@ def _fetch_feed(url):
         items = []
         for item in root.iter("item"):
             title = item.findtext("title", "").strip()
-            if title:
+            if title and _is_relevant(title):
                 items.append(title)
         return items
     except Exception as e:
@@ -47,7 +63,7 @@ def get_news(force=False, personalized=False):
 
     all_titles = []
     for url, category in NEWS_RSS_FEEDS:
-        titles = _fetch_feed(url)[:3]
+        titles = _fetch_feed(url)[:4]  # до 4 статей с каждого источника
         for t in titles:
             all_titles.append((t, category))
 
@@ -86,7 +102,7 @@ def get_news(force=False, personalized=False):
     summary = "Последние новости, сэр. " + ". ".join(lines) + "."
     _cache["time"] = now
     _cache["text"] = summary
-    log.info("Новостей получено: %d", len(all_titles))
+    log.info("Новостей получено: %d (отфильтровано)", len(all_titles))
     return summary
 
 
