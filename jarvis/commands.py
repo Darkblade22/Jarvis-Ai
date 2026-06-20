@@ -18,6 +18,10 @@ from .geo import now as geo_now, get_city, weather as get_weather
 from .news import get_news, is_news_request
 from .webtools import needs_web_lookup, smart_search
 from . import memory_store
+from . import calendar_mail
+from . import youtube
+from . import browser_agent
+from . import screen
 from .tts import speak
 
 log = logging.getLogger("jarvis.commands")
@@ -717,3 +721,55 @@ def _cmd_forget(t):
     if not m:
         return None
     return memory_store.remove_fact(m.group(1).strip(" ,.!?"))
+
+
+# --- Календарь ---
+
+@command
+def _cmd_calendar(t):
+    """«что в календаре» / «расписание» / «события сегодня»."""
+    if "календар" in t or "расписан" in t or "события" in t:
+        if "сегодня" in t or not ("завтра" in t or "ближайш" in t or "следующ" in t):
+            return calendar_mail.get_today_events()
+        if "ближайш" in t or "следующ" in t:
+            return calendar_mail.get_upcoming_events()
+        return calendar_mail.get_today_events()
+    return None
+
+
+# --- Почта ---
+
+@command
+def _cmd_mail(t):
+    """«почта» / «непрочитанные письма» / «сколько писем»."""
+    if "почт" in t or "письм" in t:
+        if "непрочит" in t or "сколько" in t:
+            return calendar_mail.get_unread_mail_count()
+        return calendar_mail.get_recent_mail()
+    return None
+
+
+# --- YouTube пересказ ---
+
+@command
+def _cmd_youtube_summary(t):
+    """«перескажи видео» / «что в видео» — краткий пересказ YouTube."""
+    if "перескажи" in t or "о чём видео" in t or "что в видео" in t or "содержание видео" in t:
+        url = screen.get_context().get("url", "")
+        if url and youtube.is_youtube_url(url):
+            return youtube.summarize_video(url)
+        return "Откройте видео в браузере и спросите снова, сэр."
+    return None
+
+
+# --- Браузер: сбор данных ---
+
+@command
+def _cmd_collect_data(t):
+    """«найди 20 монтажеров» / «собери контакты» / «найди контакты»."""
+    m = re.search(r"(?:найди|собери|ищи)\s+(.+)", t)
+    if m and ("контакт" in t or "монтаж" in t or "дизайн" in t or
+              "программист" in t or "разработчик" in t or "специалист" in t):
+        query = m.group(1).strip(" ,.!?")
+        return browser_agent.collect_data(query)
+    return None

@@ -15,6 +15,7 @@ __pycache__/
 .jarvis_memory_store.json
 .jarvis_briefing_state.json
 .jarvis_work_log.json
+.tts_cache/
 
 # macOS
 .DS_Store

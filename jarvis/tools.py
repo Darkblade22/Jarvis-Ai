@@ -13,6 +13,10 @@ import requests
 
 from . import commands as cmd
 from . import memory_store
+from . import calendar_mail
+from . import youtube
+from . import browser_agent
+from . import screen
 from .agent import CONFIRM_WORDS, is_dangerous
 from .config import (
     LLM_KEEP_ALIVE, LLM_MAX_TOKENS, LLM_MODEL, LLM_NUM_THREAD,
@@ -361,6 +365,65 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_calendar_events",
+            "description": "Получить события календаря на сегодня или ближайшие.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "when": {"type": "string", "enum": ["today", "upcoming"],
+                             "description": "today — на сегодня, upcoming — ближайшие"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_mail",
+            "description": "Получить последние письма или количество непрочитанных.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ["recent", "unread"],
+                             "description": "recent — последние, unread — количество непрочитанных"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "summarize_youtube",
+            "description": "Краткий пересказ YouTube видео по URL активной вкладки.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "collect_web_data",
+            "description": (
+                "Открыть поиск в браузере и собрать результаты (заголовки, ссылки). "
+                "Например: найти 20 монтажеров и собрать контакты."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_screen_context",
+            "description": "Узнать, что сейчас открыто на экране (приложение, сайт, категория).",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -430,6 +493,45 @@ def _t_complete_task(text):
 
 def _t_add_goal(text):
     return memory_store.add_goal(text)
+
+
+def _t_get_calendar_events(when="today"):
+    if when == "upcoming":
+        return calendar_mail.get_upcoming_events()
+    return calendar_mail.get_today_events()
+
+
+def _t_get_mail(type="recent"):
+    if type == "unread":
+        return calendar_mail.get_unread_mail_count()
+    return calendar_mail.get_recent_mail()
+
+
+def _t_summarize_youtube():
+    url = screen.get_context().get("url", "")
+    if url and youtube.is_youtube_url(url):
+        return youtube.summarize_video(url)
+    return "Откройте видео в браузере и спросите снова, сэр."
+
+
+def _t_collect_web_data(query):
+    return browser_agent.collect_data(query)
+
+
+def _t_get_screen_context():
+    ctx = screen.get_context()
+    parts = []
+    if ctx["app"]:
+        parts.append(f"Активное приложение: {ctx['app']}")
+    if ctx["category"]:
+        parts.append(f"Категория: {ctx['category']}")
+    if ctx["url"]:
+        parts.append(f"Сайт: {ctx['url']}")
+    if ctx["title"]:
+        parts.append(f"Заголовок: {ctx['title']}")
+    if not parts:
+        return "Не удалось определить контекст экрана, сэр."
+    return ", ".join(parts) + "."
 
 
 def _t_get_weather():
@@ -558,6 +660,11 @@ EXECUTORS = {
     "add_task": _t_add_task,
     "complete_task": _t_complete_task,
     "add_goal": _t_add_goal,
+    "get_calendar_events": _t_get_calendar_events,
+    "get_mail": _t_get_mail,
+    "summarize_youtube": _t_summarize_youtube,
+    "collect_web_data": _t_collect_web_data,
+    "get_screen_context": _t_get_screen_context,
 }
 
 

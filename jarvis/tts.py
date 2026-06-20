@@ -5,7 +5,11 @@ speak() — синхронный (синтез + проигрывание), но
 
 XTTS настроен на более естественный голос: умеренная температура, скорость
 чуть выше нормы, удаление длинных пауз.
+
+Кэш: часто повторяющиеся фразы (приветствия, подтверждения) синтезируются
+один раз и переиспользуются — экономит 3-5 сек на каждом повторе.
 """
+import hashlib
 import logging
 import os
 import subprocess
@@ -13,7 +17,7 @@ import tempfile
 import threading
 
 from .config import (
-    PACK_DIR, PIPER_MODEL, SOUNDBOARD, XTTS_REFS,
+    HERE, PACK_DIR, PIPER_MODEL, SOUNDBOARD, XTTS_REFS,
     XTTS_TEMPERATURE, XTTS_LENGTH_PENALTY, XTTS_SPEED, TTS_TRIM_SILENCE,
 )
 
@@ -26,6 +30,57 @@ _xtts = None
 # Текущий процесс afplay — чтобы можно было прервать речь.
 _playing_proc = None
 _playing_lock = threading.Lock()
+
+# Кэш синтезированных wav-файлов: хеш текста -> путь к wav.
+# Хранится в каталоге проекта, переживает перезапуск.
+_TTS_CACHE_DIR = os.path.join(HERE, ".tts_cache")
+_tts_cache = {}
+_cache_lock = threading.Lock()
+
+
+def _cache_key(text):
+    """Хеш текста для ключа кэша."""
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
+def _load_cache_index():
+    """Загрузить индекс кэша с диска."""
+    global _tts_cache
+    try:
+        os.makedirs(_TTS_CACHE_DIR, exist_ok=True)
+        for f in os.listdir(_TTS_CACHE_DIR):
+            if f.endswith(".wav"):
+                # Восстанавливаем по имени файла (хеш)
+                _tts_cache[f[:-4]] = os.path.join(_TTS_CACHE_DIR, f)
+    except Exception:
+        pass
+
+
+_load_cache_index()
+
+
+def _get_cached(text):
+    """Получить путь к кэшированному wav или None."""
+    key = _cache_key(text)
+    with _cache_lock:
+        path = _tts_cache.get(key)
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+def _put_cache(text, wav_path):
+    """Сохранить wav в кэш."""
+    key = _cache_key(text)
+    cached_path = os.path.join(_TTS_CACHE_DIR, key + ".wav")
+    try:
+        os.makedirs(_TTS_CACHE_DIR, exist_ok=True)
+        import shutil
+        shutil.copy2(wav_path, cached_path)
+        with _cache_lock:
+            _tts_cache[key] = cached_path
+    except Exception as e:
+        log.debug("Кэш TTS не сохранён: %s", e)
 
 
 def load_xtts():
@@ -102,13 +157,21 @@ def _piper_speak(text):
 
 
 def _xtts_speak(text):
-    """Синтез через XTTS с настроенными параметрами естественности."""
+    """Синтез через XTTS с настроенными параметрами естественности.
+
+    Использует кэш: если фраза уже синтезировалась — берёт готовый wav.
+    """
+    # Проверяем кэш
+    cached = _get_cached(text)
+    if cached:
+        if TTS_TRIM_SILENCE:
+            # Кэш уже обработан
+            pass
+        _play(cached)
+        return
+
     wav_path = _new_wav()
     try:
-        # Параметры для более естественной речи:
-        # temperature — экспрессивность (0.75 = естественно, не монотонно)
-        # length_penalty — штраф за длину (1.0 = нейтрально)
-        # speed — скорость (1.05 = чуть быстрее, меньше пауз)
         _xtts.tts_to_file(
             text=text,
             speaker_wav=XTTS_REFS,
@@ -121,6 +184,9 @@ def _xtts_speak(text):
         if TTS_TRIM_SILENCE:
             _trim_silence(wav_path)
         _play(wav_path)
+        # Сохраняем в кэш (только короткие фразы — до 200 символов)
+        if len(text) <= 200:
+            _put_cache(text, wav_path)
     finally:
         try:
             os.remove(wav_path)

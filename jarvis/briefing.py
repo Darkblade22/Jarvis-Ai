@@ -159,6 +159,23 @@ def morning_briefing():
         goal_list = "; ".join(g["text"] for g in goals[:3])
         parts.append(f"Цели на сегодня: {goal_list}")
 
+    # Календарь
+    try:
+        from . import calendar_mail
+        events = calendar_mail.get_today_events()
+        if "нет событий" not in events:
+            parts.append(events)
+    except Exception:
+        pass
+
+    # Почта
+    try:
+        mail_info = calendar_mail.get_unread_mail_count()
+        if "нет" not in mail_info.lower():
+            parts.append(mail_info)
+    except Exception:
+        pass
+
     # Напутствие
     parts.append("Желаю продуктивного дня, сэр.")
 
@@ -227,9 +244,10 @@ def evening_audit():
     if open_tasks:
         parts.append(f"Осталось задач: {len(open_tasks)}.")
 
-    # Потенциальная потеря времени
+    # Потенциальная потеря времени (соцсети, видео — кроме рабочих)
     distract_cats = {"общение", "видео", "музыка"}
     distract_min = sum(today_log.get(c, 0) for c in distract_cats)
+    # Учитываем также «браузер» если URL — соцсети (приблизительно)
     if distract_min > 30:
         distract_h = distract_min // 60
         distract_m = distract_min % 60

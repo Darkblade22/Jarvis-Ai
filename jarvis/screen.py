@@ -132,10 +132,57 @@ def get_context_str():
     if ctx["title"]:
         parts.append(f"заголовок окна: {ctx['title']}")
     if ctx["url"]:
+        url_class = classify_url(ctx["url"])
         parts.append(f"открытый сайт: {ctx['url']}")
+        if url_class:
+            parts.append(f"тип сайта: {url_class}")
     if not parts:
         return ""
     return "Контекст экрана пользователя — " + ", ".join(parts) + "."
+
+
+# --- Классификация URL ---
+
+_SOCIAL_DOMAINS = (
+    "vk.com", "instagram.com", "facebook.com", "twitter.com", "x.com",
+    "tiktok.com", "reddit.com", "tumblr.com",
+)
+_WORK_DOMAINS = (
+    "github.com", "gitlab.com", "figma.com", "notion.so", "trello.com",
+    "jira.", "linear.app", "asana.com", "slack.com", "teams.microsoft.com",
+)
+_VIDEO_DOMAINS = (
+    "youtube.com", "youtu.be", "vimeo.com", "rutube.ru",
+)
+_NEWS_DOMAINS = (
+    "habr.com", "vc.ru", "meduza.io", "rbc.ru", "tass.ru",
+)
+
+
+def classify_url(url):
+    """Классифицировать URL: работа, соцсети, видео, новости, другое."""
+    low = url.lower()
+    if any(d in low for d in _SOCIAL_DOMAINS):
+        return "социальные сети"
+    if any(d in low for d in _WORK_DOMAINS):
+        return "рабочий инструмент"
+    if any(d in low for d in _VIDEO_DOMAINS):
+        return "видео"
+    if any(d in low for d in _NEWS_DOMAINS):
+        return "новости"
+    return "другое"
+
+
+def is_social_media():
+    """Открыты ли соцсети в браузере?"""
+    ctx = get_context()
+    return classify_url(ctx.get("url", "")) == "социальные сети"
+
+
+def is_work_site():
+    """Открыт ли рабочий инструмент?"""
+    ctx = get_context()
+    return classify_url(ctx.get("url", "")) == "рабочий инструмент"
 
 
 def is_working_on_code():

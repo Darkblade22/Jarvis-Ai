@@ -35,10 +35,11 @@ def _fetch_feed(url):
         return []
 
 
-def get_news(force=False):
+def get_news(force=False, personalized=False):
     """Краткая сводка новостей. Кэшируется на NEWS_CACHE_SEC секунд.
 
-    Возвращает строку с заголовками для озвучки или сообщение об ошибке.
+    personalized=True — фильтровать новости по ключевым словам из
+    долговременной памяти пользователя (проекты, цели, факты).
     """
     now = time.time()
     if not force and _cache["text"] and now - _cache["time"] < NEWS_CACHE_SEC:
@@ -46,7 +47,7 @@ def get_news(force=False):
 
     all_titles = []
     for url, category in NEWS_RSS_FEEDS:
-        titles = _fetch_feed(url)[:2]
+        titles = _fetch_feed(url)[:3]
         for t in titles:
             all_titles.append((t, category))
 
@@ -54,6 +55,28 @@ def get_news(force=False):
         _cache["time"] = now
         _cache["text"] = "Не удалось получить новости, сэр. Проверьте подключение к интернету."
         return _cache["text"]
+
+    # Персонализация: фильтруем по ключевым словам из памяти
+    if personalized:
+        try:
+            from .memory_store import get_facts, get_projects, get_goals
+            keywords = []
+            for p in get_projects():
+                keywords.extend(p["name"].lower().split())
+            for g in get_goals():
+                keywords.extend(g["text"].lower().split()[:3])
+            for f in get_facts()[:5]:
+                keywords.extend(f.lower().split()[:3])
+            keywords = [k for k in keywords if len(k) > 3][:10]
+            if keywords:
+                personalized_titles = []
+                for title, cat in all_titles:
+                    if any(kw in title.lower() for kw in keywords):
+                        personalized_titles.append((title, cat))
+                if personalized_titles:
+                    all_titles = personalized_titles + all_titles  # приоритет
+        except Exception:
+            pass  # не критично
 
     # Формируем краткую сводку
     lines = []
