@@ -2,6 +2,9 @@
 
 speak() — синхронный (синтез + проигрывание), но прерываемый: stop_speaking()
 мгновенно убивает текущее проигрывание. speak_async() запускает озвучку в потоке.
+
+XTTS настроен на более естественный голос: умеренная температура, скорость
+чуть выше нормы, удаление длинных пауз.
 """
 import logging
 import os
@@ -9,7 +12,10 @@ import subprocess
 import tempfile
 import threading
 
-from .config import PACK_DIR, PIPER_MODEL, SOUNDBOARD, XTTS_REFS
+from .config import (
+    PACK_DIR, PIPER_MODEL, SOUNDBOARD, XTTS_REFS,
+    XTTS_TEMPERATURE, XTTS_LENGTH_PENALTY, XTTS_SPEED, TTS_TRIM_SILENCE,
+)
 
 log = logging.getLogger("jarvis.tts")
 
@@ -96,14 +102,72 @@ def _piper_speak(text):
 
 
 def _xtts_speak(text):
+    """Синтез через XTTS с настроенными параметрами естественности."""
     wav_path = _new_wav()
     try:
-        _xtts.tts_to_file(text=text, speaker_wav=XTTS_REFS,
-                          language="ru", file_path=wav_path)
+        # Параметры для более естественной речи:
+        # temperature — экспрессивность (0.75 = естественно, не монотонно)
+        # length_penalty — штраф за длину (1.0 = нейтрально)
+        # speed — скорость (1.05 = чуть быстрее, меньше пауз)
+        _xtts.tts_to_file(
+            text=text,
+            speaker_wav=XTTS_REFS,
+            language="ru",
+            file_path=wav_path,
+            temperature=XTTS_TEMPERATURE,
+            length_penalty=XTTS_LENGTH_PENALTY,
+            speed=XTTS_SPEED,
+        )
+        if TTS_TRIM_SILENCE:
+            _trim_silence(wav_path)
         _play(wav_path)
     finally:
         try:
             os.remove(wav_path)
+        except OSError:
+            pass
+
+
+def _trim_silence(wav_path):
+    """Удалить тишину в начале и конце wav-файла (уменьшает паузы).
+
+    Использует sox если доступен, иначе ffmpeg, иначе пропускает.
+    """
+    tmp = wav_path + ".trim.wav"
+    # Пробуем sox (лучший результат)
+    try:
+        r = subprocess.run(
+            ["sox", wav_path, tmp, "silence", "1", "0.1", "0.1%", "reverse",
+             "silence", "1", "0.1", "0.1%", "reverse"],
+            capture_output=True, timeout=10,
+        )
+        if r.returncode == 0 and os.path.exists(tmp):
+            os.replace(tmp, wav_path)
+            return
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+    # Пробуем ffmpeg
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-i", wav_path, "-af",
+             "silenceremove=start=1:duration=0.1:threshold=-50dB,"
+             "areverse,silenceremove=start=1:duration=0.1:threshold=-50dB,areverse",
+             tmp],
+            capture_output=True, timeout=10,
+        )
+        if r.returncode == 0 and os.path.exists(tmp):
+            os.replace(tmp, wav_path)
+            return
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+    # Ничего не доступно — оставляем как есть
+    if os.path.exists(tmp):
+        try:
+            os.remove(tmp)
         except OSError:
             pass
 

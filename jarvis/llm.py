@@ -6,7 +6,8 @@ import os
 import requests
 
 from .config import (
-    LLM_MAX_TOKENS, LLM_MODEL, LLM_TEMPERATURE, LLM_TIMEOUT,
+    LLM_KEEP_ALIVE, LLM_MAX_TOKENS, LLM_MODEL, LLM_NUM_THREAD,
+    LLM_TEMPERATURE, LLM_TIMEOUT,
     MAX_HISTORY, MEMORY_FILE, OLLAMA_URL, SYSTEM_PROMPT,
 )
 
@@ -31,7 +32,12 @@ def generate(prompt, system, num_predict=120, temperature=0.0):
                 "prompt": prompt,
                 "stream": False,
                 "think": False,
-                "options": {"num_predict": num_predict, "temperature": temperature},
+                "keep_alive": LLM_KEEP_ALIVE,
+                "options": {
+                    "num_predict": num_predict,
+                    "temperature": temperature,
+                    "num_thread": LLM_NUM_THREAD,
+                },
             },
             timeout=LLM_TIMEOUT,
         )
@@ -98,7 +104,12 @@ def ask(text):
                 "messages": messages,
                 "stream": False,
                 "think": False,
-                "options": {"num_predict": LLM_MAX_TOKENS, "temperature": LLM_TEMPERATURE},
+                "keep_alive": LLM_KEEP_ALIVE,
+                "options": {
+                    "num_predict": LLM_MAX_TOKENS,
+                    "temperature": LLM_TEMPERATURE,
+                    "num_thread": LLM_NUM_THREAD,
+                },
             },
             timeout=LLM_TIMEOUT,
         )
@@ -133,7 +144,12 @@ def ask_stream(text):
                 "messages": messages,
                 "stream": True,
                 "think": False,
-                "options": {"num_predict": LLM_MAX_TOKENS, "temperature": LLM_TEMPERATURE},
+                "keep_alive": LLM_KEEP_ALIVE,
+                "options": {
+                    "num_predict": LLM_MAX_TOKENS,
+                    "temperature": LLM_TEMPERATURE,
+                    "num_thread": LLM_NUM_THREAD,
+                },
             },
             timeout=LLM_TIMEOUT,
             stream=True,

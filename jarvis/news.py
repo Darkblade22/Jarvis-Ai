@@ -1,0 +1,76 @@
+"""Актуальные новости через RSS-фиды.
+
+Категории: ИИ, нейросети, технологии, IT-индустрия, стартапы, бизнес.
+Кэширование на NEWS_CACHE_SEC секунд, чтобы не spam-ить RSS при каждом запросе.
+"""
+import logging
+import time
+import xml.etree.ElementTree as ET
+
+import requests
+
+from .config import NEWS_CACHE_SEC, NEWS_MAX_ITEMS, NEWS_RSS_FEEDS
+
+log = logging.getLogger("jarvis.news")
+
+_cache = {"time": 0, "text": ""}
+
+
+def _fetch_feed(url):
+    """Скачать и распарсить один RSS-фид. Возвращает список (title, category)."""
+    try:
+        r = requests.get(url, timeout=8,
+                         headers={"User-Agent": "Jarvis/1.0"})
+        if not r.ok:
+            return []
+        root = ET.fromstring(r.content)
+        items = []
+        for item in root.iter("item"):
+            title = item.findtext("title", "").strip()
+            if title:
+                items.append(title)
+        return items
+    except Exception as e:
+        log.debug("RSS %s не получен: %s", url, e)
+        return []
+
+
+def get_news(force=False):
+    """Краткая сводка новостей. Кэшируется на NEWS_CACHE_SEC секунд.
+
+    Возвращает строку с заголовками для озвучки или сообщение об ошибке.
+    """
+    now = time.time()
+    if not force and _cache["text"] and now - _cache["time"] < NEWS_CACHE_SEC:
+        return _cache["text"]
+
+    all_titles = []
+    for url, category in NEWS_RSS_FEEDS:
+        titles = _fetch_feed(url)[:2]
+        for t in titles:
+            all_titles.append((t, category))
+
+    if not all_titles:
+        _cache["time"] = now
+        _cache["text"] = "Не удалось получить новости, сэр. Проверьте подключение к интернету."
+        return _cache["text"]
+
+    # Формируем краткую сводку
+    lines = []
+    for i, (title, cat) in enumerate(all_titles[:NEWS_MAX_ITEMS], 1):
+        lines.append(f"{i}. {title}")
+
+    summary = "Последние новости, сэр. " + ". ".join(lines) + "."
+    _cache["time"] = now
+    _cache["text"] = summary
+    log.info("Новостей получено: %d", len(all_titles))
+    return summary
+
+
+def is_news_request(text):
+    """Проверяет, запрос ли это новостей."""
+    triggers = (
+        "новости", "что нового", "что произошло",
+        "последние новости", "событи", "что случилось",
+    )
+    return any(t in text for t in triggers)

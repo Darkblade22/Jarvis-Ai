@@ -12,14 +12,18 @@ import logging
 import requests
 
 from . import commands as cmd
+from . import memory_store
 from .agent import CONFIRM_WORDS, is_dangerous
 from .config import (
-    LLM_MAX_TOKENS, LLM_MODEL, LLM_TEMPERATURE, LLM_TIMEOUT,
+    LLM_KEEP_ALIVE, LLM_MAX_TOKENS, LLM_MODEL, LLM_NUM_THREAD,
+    LLM_TEMPERATURE, LLM_TIMEOUT,
     MAX_HISTORY, OLLAMA_URL, SYSTEM_PROMPT,
 )
 from .llm import _strip_think
+from .news import get_news
 from .stt import listen_utterance, transcribe
 from .tts import speak
+from .webtools import smart_search
 
 log = logging.getLogger("jarvis.tools")
 
@@ -47,6 +51,30 @@ TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_news",
+            "description": "Получить краткую сводку последних новостей (ИИ, технологии, IT, стартапы).",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "smart_web_search",
+            "description": (
+                "Умный поиск актуальных данных в интернете: курсы валют, цены, "
+                "результаты матчей, популярность, последние события. "
+                "Открывает браузер с готовым результатом."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "что искать"}},
                 "required": ["query"],
             },
         },
@@ -267,6 +295,72 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember_fact",
+            "description": "Запомнить факт о пользователе (проект, клиент, предпочтение).",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_project",
+            "description": "Сохранить новый проект в память.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_task",
+            "description": "Добавить задачу в список дел.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "priority": {"type": "string", "enum": ["high", "normal", "low"]},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "complete_task",
+            "description": "Отметить задачу выполненной.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_goal",
+            "description": "Добавить цель в память.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        },
+    },
 ]
 
 
@@ -280,6 +374,14 @@ def _t_open_app(app):
 
 def _t_web_search(query):
     return cmd._web_search(query)
+
+
+def _t_get_news():
+    return get_news()
+
+
+def _t_smart_web_search(query):
+    return smart_search(query)
 
 
 def _t_set_timer(minutes):
@@ -308,6 +410,26 @@ def _t_read_file(path):
 
 def _t_write_file(path, content):
     return cmd.write_file(path, content)
+
+
+def _t_remember_fact(text):
+    return memory_store.add_fact(text)
+
+
+def _t_add_project(name, description=""):
+    return memory_store.add_project(name, description)
+
+
+def _t_add_task(text, priority="normal"):
+    return memory_store.add_task(text, priority)
+
+
+def _t_complete_task(text):
+    return memory_store.complete_task(text)
+
+
+def _t_add_goal(text):
+    return memory_store.add_goal(text)
 
 
 def _t_get_weather():
@@ -409,6 +531,8 @@ def _t_run_shell(command):
 EXECUTORS = {
     "open_app": _t_open_app,
     "web_search": _t_web_search,
+    "get_news": _t_get_news,
+    "smart_web_search": _t_smart_web_search,
     "set_timer": _t_set_timer,
     "cancel_timer": _t_cancel_timer,
     "set_reminder": _t_set_reminder,
@@ -429,6 +553,11 @@ EXECUTORS = {
     "list_dir": _t_list_dir,
     "read_file": _t_read_file,
     "write_file": _t_write_file,
+    "remember_fact": _t_remember_fact,
+    "add_project": _t_add_project,
+    "add_task": _t_add_task,
+    "complete_task": _t_complete_task,
+    "add_goal": _t_add_goal,
 }
 
 
@@ -451,14 +580,20 @@ def execute(name, arguments):
         return "Не удалось выполнить, сэр."
 
 
-def ask_with_tools(history, user_text):
+def ask_with_tools(history, user_text, context_prompt=""):
     """Один раунд tool-calling. history — список сообщений диалога (mutated).
+
+    context_prompt — дополнительный контекст (экран, память, эмоции),
+    который inject'ится в system prompt.
 
     Возвращает dict:
       {"content": str}            — обычный ответ ассистента
       {"tool_results": [str,...]} — выполнены инструменты, озвучить результаты
     """
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}] + history + [
+    system = SYSTEM_PROMPT
+    if context_prompt:
+        system = SYSTEM_PROMPT + " " + context_prompt
+    messages = [{"role": "system", "content": system}] + history + [
         {"role": "user", "content": user_text}
     ]
     try:
@@ -469,8 +604,13 @@ def ask_with_tools(history, user_text):
                 "messages": messages,
                 "stream": False,
                 "think": False,
+                "keep_alive": LLM_KEEP_ALIVE,
                 "tools": TOOLS,
-                "options": {"num_predict": LLM_MAX_TOKENS, "temperature": LLM_TEMPERATURE},
+                "options": {
+                    "num_predict": LLM_MAX_TOKENS,
+                    "temperature": LLM_TEMPERATURE,
+                    "num_thread": LLM_NUM_THREAD,
+                },
             },
             timeout=LLM_TIMEOUT,
         )

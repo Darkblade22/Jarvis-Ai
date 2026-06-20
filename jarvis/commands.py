@@ -14,6 +14,10 @@ import requests
 
 from . import state
 from .config import PLAY_BTN_OFFSET, SEARCH_LOAD_SEC, WEATHER_CITY
+from .geo import now as geo_now, get_city, weather as get_weather
+from .news import get_news, is_news_request
+from .webtools import needs_web_lookup, smart_search
+from . import memory_store
 from .tts import speak
 
 log = logging.getLogger("jarvis.commands")
@@ -84,14 +88,13 @@ def _open_app(t):
 # --- Погода ---
 
 def _weather():
-    try:
-        loc = WEATHER_CITY or ""
-        r = requests.get(f"https://wttr.in/{loc}?format=%t,+%C&lang=ru", timeout=8)
-        if r.ok and r.text and "Unknown" not in r.text:
-            return "Сейчас за окном " + r.text.strip()
-    except Exception:
-        pass
-    return "Не удалось получить погоду, сэр."
+    return get_weather()
+
+
+# --- Новости ---
+
+def _news():
+    return get_news()
 
 
 # --- Таймер ---
@@ -348,14 +351,14 @@ def _cmd_sleep(t):
 @command
 def _cmd_time(t):
     if "который час" in t or "сколько времени" in t or "сколько время" in t:
-        return "Сейчас " + datetime.now().strftime("%H:%M")
+        return "Сейчас " + geo_now().strftime("%H:%M") + " по Екатеринбургу."
     return None
 
 
 @command
 def _cmd_date(t):
     if "какое число" in t or "какая дата" in t or "какое сегодня число" in t:
-        now = datetime.now()
+        now = geo_now()
         return f"Сегодня {now.day} {_MONTHS[now.month - 1]}."
     return None
 
@@ -447,6 +450,25 @@ def _cmd_battery(t):
 
 
 @command
+def _cmd_news(t):
+    """Новости: «какие последние новости», «что нового», «что произошло сегодня»."""
+    if is_news_request(t):
+        return _news()
+    return None
+
+
+@command
+def _cmd_web_lookup(t):
+    """Авто-поиск для актуальных данных: курсы, цены, результаты матчей и т.п."""
+    if needs_web_lookup(t):
+        # Не перехватываем обычный поиск — только если это запрос актуальных данных
+        if "найди" in t or "найти" in t or "поиск" in t or "поищи" in t:
+            return None  # обычный поиск обработает _cmd_search
+        return smart_search(t)
+    return None
+
+
+@command
 def _cmd_search(t):
     m = re.search(r"(?:найди|найти|загугли|погугли|поиск|поищи)\s+(.+)", t)
     if m:
@@ -527,3 +549,171 @@ def _cmd_minimize(t):
     if "сверни окно" in t or "сверни все окна" in t or "минимизируй" in t:
         return minimize_window()
     return None
+
+
+# --- Управление окнами ---
+
+@command
+def _cmd_close_window(t):
+    """Закрыть окно: «закрой окно», «закрой сафари»."""
+    if "закрой окно" in t or "закрыть окно" in t:
+        _osa('tell application "System Events" to keystroke "w" using command down')
+        return "Закрываю окно, сэр."
+    # «закрой сафари», «закрой телеграм»
+    if "закрой" in t or "закрыть" in t:
+        for keyword, app in APPS.items():
+            if keyword in t:
+                _osa(f'tell application "{app}" to quit')
+                return f"Закрываю {app}, сэр."
+    return None
+
+
+# --- Создание папки ---
+
+@command
+def _cmd_create_folder(t):
+    """«создай папку X» / «создай папку X на рабочем столе»."""
+    m = re.search(r"создай\s+(?:папку|директорию)\s+(.+)", t)
+    if not m:
+        return None
+    name = m.group(1).strip(" ,.!?")
+    # «на рабочем столе»
+    if "рабоч" in t and "стол" in t:
+        path = os.path.expanduser(f"~/Desktop/{name}")
+    else:
+        path = os.path.expanduser(f"~/{name}")
+    try:
+        os.makedirs(path, exist_ok=True)
+        return f"Папка «{name}» создана, сэр."
+    except Exception as e:
+        return f"Не удалось создать папку: {e}"
+
+
+# --- Создание заметки ---
+
+@command
+def _cmd_create_note(t):
+    """«создай заметку ...» — открыть Notes и создать новую заметку."""
+    m = re.search(r"создай\s+заметку\s*(.*)", t)
+    if not m:
+        return None
+    text = m.group(1).strip(" ,.!?")
+    # Открываем Notes и создаём заметку через AppleScript
+    if text:
+        script = (f'tell application "Notes"\n'
+                  f'tell account "iCloud"\n'
+                  f'make new note with data "{text}"\n'
+                  f'end tell\n'
+                  f'end tell')
+    else:
+        script = 'tell application "Notes" to show note 1'
+    _osa('tell application "Notes" to activate')
+    _osa(script)
+    return f"Заметка создана, сэр." if text else "Открываю заметки, сэр."
+
+
+# --- Открытие файла ---
+
+@command
+def _cmd_open_file(t):
+    """«открой файл X» — открыть файл через open."""
+    m = re.search(r"открой\s+файл\s+(.+)", t)
+    if not m:
+        return None
+    path = m.group(1).strip(" ,.!?")
+    path = os.path.expanduser(path)
+    if os.path.exists(path):
+        subprocess.run(["open", path])
+        return f"Открываю файл, сэр."
+    # Попробуем найти в Desktop
+    desktop = os.path.expanduser("~/Desktop")
+    for f in os.listdir(desktop):
+        if path.lower() in f.lower():
+            subprocess.run(["open", os.path.join(desktop, f)])
+            return f"Открываю {f}, сэр."
+    return f"Файл не найден, сэр."
+
+
+# --- Запоминание / память ---
+
+@command
+def _cmd_remember(t):
+    """«запомни ...» — сохранить факт в долговременную память."""
+    m = re.search(r"запомни\s+(.+)", t)
+    if not m:
+        return None
+    fact = m.group(1).strip(" ,.!?")
+    return memory_store.add_fact(fact)
+
+
+@command
+def _cmd_add_project(t):
+    """«сохрани проект X» / «новый проект X»."""
+    m = re.search(r"(?:сохрани|новый|создай)\s+проект\s+(.+)", t)
+    if not m:
+        return None
+    name = m.group(1).strip(" ,.!?")
+    return memory_store.add_project(name)
+
+
+@command
+def _cmd_add_task(t):
+    """«добавь задачу X» / «новая задача X»."""
+    m = re.search(r"(?:добавь|новая|создай)\s+задач\w*\s+(.+)", t)
+    if not m:
+        return None
+    text = m.group(1).strip(" ,.!?")
+    return memory_store.add_task(text)
+
+
+@command
+def _cmd_add_goal(t):
+    """«добавь цель X» / «новая цель X»."""
+    m = re.search(r"(?:добавь|новая|создай)\s+цель\s+(.+)", t)
+    if not m:
+        return None
+    text = m.group(1).strip(" ,.!?")
+    return memory_store.add_goal(text)
+
+
+@command
+def _cmd_list_projects(t):
+    """«покажи проекты» / «мои проекты»."""
+    if "проект" in t and ("покажи" in t or "мои" in t or "список" in t or "какие" in t):
+        return memory_store.list_projects()
+    return None
+
+
+@command
+def _cmd_list_tasks(t):
+    """«покажи задачи» / «мои задачи» / «что нужно сделать»."""
+    if ("задач" in t or "что нужно сделать" in t) and \
+       ("покажи" in t or "мои" in t or "список" in t or "какие" in t or "надо" in t or "нужно" in t):
+        return memory_store.list_tasks()
+    return None
+
+
+@command
+def _cmd_list_goals(t):
+    """«покажи цели» / «мои цели»."""
+    if "цел" in t and ("покажи" in t or "мои" in t or "список" in t or "какие" in t):
+        return memory_store.list_goals()
+    return None
+
+
+@command
+def _cmd_complete_task(t):
+    """«задача выполнена X» / «выполнил задачу X» / «завершил задачу X»."""
+    m = re.search(r"(?:задача\s+выполнена|выполнил\s+задачу|завершил\s+задачу|закрыл\s+задачу)\s+(.+)", t)
+    if not m:
+        return None
+    return memory_store.complete_task(m.group(1).strip(" ,.!?"))
+
+
+@command
+def _cmd_forget(t):
+    """«забудь X» — удалить факт из памяти."""
+    m = re.search(r"забудь\s+(.+)", t)
+    if not m:
+        return None
+    return memory_store.remove_fact(m.group(1).strip(" ,.!?"))

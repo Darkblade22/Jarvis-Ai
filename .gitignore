@@ -12,6 +12,9 @@ __pycache__/
 
 # Память диалога (сохраняется между сессиями)
 .jarvis_memory.json
+.jarvis_memory_store.json
+.jarvis_briefing_state.json
+.jarvis_work_log.json
 
 # macOS
 .DS_Store
