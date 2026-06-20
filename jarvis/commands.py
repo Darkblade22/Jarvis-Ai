@@ -22,6 +22,7 @@ from . import calendar_mail
 from . import youtube
 from . import browser_agent
 from . import screen
+from .macos_utils import osa as _osa, notify as _notify
 from .tts import speak
 
 log = logging.getLogger("jarvis.commands")
@@ -51,11 +52,7 @@ def handle_command(text):
 
 
 # --- Вспомогательные функции macOS ---
-
-def _osa(script):
-    """Выполнить AppleScript."""
-    subprocess.run(["osascript", "-e", script],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# _osa импортируется из macos_utils (см. импорт вверху)
 
 
 # --- Приложения ---
@@ -735,6 +732,27 @@ def _cmd_calendar(t):
             return calendar_mail.get_upcoming_events()
         return calendar_mail.get_today_events()
     return None
+
+
+@command
+def _cmd_create_event(t):
+    """«добавь встречу завтра в 15:00» / «создай событие ... сегодня в 14:00»."""
+    m = re.search(r"(?:добавь|создай|поставь)\s+(?:встречу|событие|встреч|мероприятие)\s+(.+)", t)
+    if not m:
+        return None
+    rest = m.group(1)
+    # Парсим дату и время
+    date_str, time_str = calendar_mail.parse_relative_date(rest)
+    if not date_str:
+        return "Не понял дату, сэр. Скажите: «добавь встречу завтра в 15:00»."
+    # Название — всё кроме слов даты/времени
+    title = rest
+    for w in ("сегодня", "завтра", "послезавтра", "в ", "часов", "минут"):
+        title = title.replace(w, " ")
+    title = re.sub(r"\d{1,2}[:\s]*\d{0,2}", "", title).strip(" ,.!?")
+    if not title:
+        title = "Встреча"
+    return calendar_mail.create_event(title, date_str, time_str)
 
 
 # --- Почта ---

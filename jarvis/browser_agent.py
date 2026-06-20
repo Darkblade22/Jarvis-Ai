@@ -16,29 +16,9 @@ import subprocess
 
 import requests
 
+from .macos_utils import osa as _osa, osa_multi as _osa_multi
+
 log = logging.getLogger("jarvis.browser_agent")
-
-
-def _osa(script, timeout=10):
-    """Выполнить AppleScript, вернуть stdout."""
-    try:
-        r = subprocess.run(["osascript", "-e", script],
-                           capture_output=True, text=True, timeout=timeout)
-        return r.stdout.strip()
-    except Exception as e:
-        log.debug("AppleScript ошибка: %s", e)
-        return ""
-
-
-def _osa_multi(script, timeout=15):
-    """Выполнить многострочный AppleScript."""
-    try:
-        r = subprocess.run(["osascript", "-"],
-                           input=script, capture_output=True, text=True, timeout=timeout)
-        return r.stdout.strip()
-    except Exception as e:
-        log.debug("AppleScript ошибка: %s", e)
-        return ""
 
 
 def get_active_browser():

@@ -90,9 +90,56 @@ def load_xtts():
         from TTS.api import TTS
         _xtts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to("cpu")
         log.info("🎙 XTTS (голос JARVIS) загружен")
+        _pregenerate_common()
     except Exception as e:
         log.warning("XTTS недоступен, останется Piper: %s", e)
         _xtts = None
+
+
+# Частые фразы — предгенерируются при старте, чтобы звучать мгновенно.
+_PREGENERATE_PHRASES = [
+    "Да, сэр?",
+    "Готово, сэр.",
+    "Всегда к вашим услугам, сэр.",
+    "Одну минуту, сэр.",
+    "Как пожелаете, сэр.",
+    "Слушаю вас, сэр.",
+    "Понял, сэр.",
+    "Хорошо, сэр.",
+    "Принято, сэр.",
+    "Разумеется, сэр.",
+]
+
+
+def _pregenerate_common():
+    """Предсинтезировать частые фразы в кэш при старте.
+
+    Запускается в фоновом потоке — не блокирует запуск.
+    """
+    if _xtts is None:
+        return
+
+    def _gen():
+        for phrase in _PREGENERATE_PHRASES:
+            if _get_cached(phrase) is None:
+                try:
+                    wav_path = _new_wav()
+                    _xtts.tts_to_file(
+                        text=phrase, speaker_wav=XTTS_REFS, language="ru",
+                        file_path=wav_path,
+                        temperature=XTTS_TEMPERATURE,
+                        length_penalty=XTTS_LENGTH_PENALTY,
+                        speed=XTTS_SPEED,
+                    )
+                    _put_cache(phrase, wav_path)
+                    os.remove(wav_path)
+                    log.debug("Предгенерация: %s", phrase)
+                except Exception as e:
+                    log.debug("Предгенерация не удалась для %r: %s", phrase, e)
+        log.info("Предгенерация фраз завершена (%d)", len(_PREGENERATE_PHRASES))
+
+    t = threading.Thread(target=_gen, daemon=True)
+    t.start()
 
 
 def stop_speaking():
@@ -294,3 +341,81 @@ def wait_speaking(timeout=None):
     """Дождаться завершения фоновой озвучки."""
     if _speak_thread and _speak_thread.is_alive():
         _speak_thread.join(timeout=timeout)
+
+
+def speak_streaming_parallel(sentences):
+    """Озвучить список предложений с параллельным синтезом.
+
+    Пока проигрывается предложение N, синтезируется N+1.
+    Сокращает общую задержку: первое предложение звучит сразу после синтеза,
+    остальные — почти без паузы.
+
+    sentences: список строк (предложения).
+    """
+    if not sentences:
+        return
+
+    import queue
+    sync_q = queue.Queue(maxsize=2)  # буфер на 1 вперёд
+
+    def _synthesizer():
+        """Поток синтеза: генерирует wav для каждого предложения."""
+        for i, sentence in enumerate(sentences):
+            if not sentence.strip():
+                continue
+            # Проверяем кэш
+            cached = _get_cached(sentence)
+            if cached:
+                sync_q.put(("cached", cached, i))
+                continue
+            # Синтезируем
+            wav_path = _new_wav()
+            try:
+                if _xtts is not None:
+                    _xtts.tts_to_file(
+                        text=sentence, speaker_wav=XTTS_REFS, language="ru",
+                        file_path=wav_path,
+                        temperature=XTTS_TEMPERATURE,
+                        length_penalty=XTTS_LENGTH_PENALTY,
+                        speed=XTTS_SPEED,
+                    )
+                    if TTS_TRIM_SILENCE:
+                        _trim_silence(wav_path)
+                    if len(sentence) <= 200:
+                        _put_cache(sentence, wav_path)
+                else:
+                    # Piper fallback
+                    subprocess.run(
+                        ["python3", "-m", "piper", "-m", PIPER_MODEL, "-f", wav_path],
+                        input=sentence.encode("utf-8"), check=True,
+                    )
+                sync_q.put(("synth", wav_path, i))
+            except Exception as e:
+                log.warning("Синтез не удался: %s", e)
+                sync_q.put(("error", sentence, i))
+        sync_q.put(("done", None, -1))
+
+    def _player():
+        """Главный поток: проигрывает wav по мере готовности."""
+        synth_thread = threading.Thread(target=_synthesizer, daemon=True)
+        synth_thread.start()
+        while True:
+            kind, data, idx = sync_q.get()
+            if kind == "done":
+                break
+            if kind == "cached":
+                log.info("Jarvis: %s", sentences[idx])
+                _play(data)
+            elif kind == "synth":
+                log.info("Jarvis: %s", sentences[idx])
+                _play(data)
+                try:
+                    os.remove(data)
+                except OSError:
+                    pass
+            elif kind == "error":
+                # fallback на say
+                log.info("Jarvis: %s", data)
+                _play_say(data)
+
+    _player()

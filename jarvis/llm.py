@@ -13,6 +13,47 @@ from .config import (
 
 log = logging.getLogger("jarvis.llm")
 
+# Порог для сжатия: если история > MAX_HISTORY + COMPRESS_OVERFLOW,
+# старые реплики саммаризируются в одну.
+COMPRESS_OVERFLOW = 4
+_compressed_summary = ""  # кэш саммаризации старых реплик
+
+
+def _maybe_compress():
+    """Если история слишком длинная — сжимаем старые реплики в саммари.
+
+    Оставляем последние MAX_HISTORY реплик как есть, старые — через LLM
+    в одну строку «раньше мы обсуждали: …».
+    """
+    global _compressed_summary
+    if len(_history) <= MAX_HISTORY + COMPRESS_OVERFLOW:
+        return
+    to_compress = _history[:len(_history) - MAX_HISTORY]
+    recent = _history[len(_history) - MAX_HISTORY:]
+
+    text_parts = []
+    for msg in to_compress:
+        prefix = "Пользователь" if msg["role"] == "user" else "Джарвис"
+        text_parts.append(f"{prefix}: {msg['content']}")
+    full_text = "\n".join(text_parts)
+
+    summary = generate(
+        f"Сделай краткую выжимку этого диалога (1-2 предложения, на русском):\n\n{full_text}",
+        system="Ты делатель выжимок. Отвечай 1-2 предложениями на русском.",
+        num_predict=80,
+        temperature=0.0,
+    )
+    if summary:
+        _compressed_summary = summary
+        _history.clear()
+        _history.extend(recent)
+        log.debug("Контекст сжат: %d -> %d реплик", len(to_compress) + len(recent), len(recent))
+
+
+def get_compressed_summary():
+    """Саммари старых реплик диалога (для injection в system prompt)."""
+    return _compressed_summary
+
 
 def _strip_think(answer):
     """Отрезает блок размышлений <think>...</think> у think-моделей."""
@@ -122,6 +163,7 @@ def ask(text):
     answer = _strip_think(answer)
     _history.append({"role": "assistant", "content": answer})
     _trim()
+    _maybe_compress()
     _persist()
     return answer
 
@@ -181,6 +223,7 @@ def ask_stream(text):
     if _history and _history[-1]["role"] == "user":
         _history.append({"role": "assistant", "content": answer})
     _trim()
+    _maybe_compress()
     _persist()
 
 

@@ -17,6 +17,7 @@ from .config import (
     SLEEP_REMINDER_HOUR, WORK_REMINDER_MIN, WORK_REMINDER_REPEAT_MIN,
 )
 from .geo import is_evening, now
+from .macos_utils import notify as _notify
 from .tts import speak
 
 log = logging.getLogger("jarvis.wellness")
@@ -69,18 +70,22 @@ def _check_and_remind():
     # Бездействие > 60 мин -> размяться
     if idle_min >= IDLE_REMINDER_MIN:
         if now_t - _last_reminder > WORK_REMINDER_REPEAT_MIN * 60:
-            speak("Сэр, вы давно не двигались. Рекомендую немного размяться.")
+            msg = "Сэр, вы давно не двигались. Рекомендую немного размяться."
+            speak(msg)
+            _notify("JARVIS", "Рекомендую немного размяться")
             _last_reminder = now_t
-            _work_start = now_t  # сбрасываем счётчик работы
+            _work_start = now_t
             return
 
     # Активная работа > 90 мин без перерыва -> отдохнуть
     work_min = (now_t - _work_start) / 60
     if work_min >= WORK_REMINDER_MIN and idle_min < 5:
         if now_t - _last_reminder > WORK_REMINDER_REPEAT_MIN * 60:
-            speak("Сэр, вы уже долго работаете. Возможно, стоит немного отдохнуть.")
+            msg = "Сэр, вы уже долго работаете. Возможно, стоит немного отдохнуть."
+            speak(msg)
+            _notify("JARVIS", "Возможно, стоит немного отдохнуть")
             _last_reminder = now_t
-            _work_start = now_t  # сбрасываем после напоминания
+            _work_start = now_t
             return
 
     # Если был перерыв > 10 мин — сбрасываем счётчик работы
@@ -91,7 +96,9 @@ def _check_and_remind():
     current = now()
     today = current.strftime("%Y-%m-%d")
     if current.hour >= SLEEP_REMINDER_HOUR and today != _last_sleep_reminder_day:
-        speak("Сэр, уже поздно. Не забудьте о режиме сна.")
+        msg = "Сэр, уже поздно. Не забудьте о режиме сна."
+        speak(msg)
+        _notify("JARVIS", "Не забудьте о режиме сна")
         _last_sleep_reminder = today
         _last_sleep_reminder_day = today
 

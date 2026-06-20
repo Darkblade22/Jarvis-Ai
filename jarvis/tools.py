@@ -424,6 +424,23 @@ TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_calendar_event",
+            "description": "Создать событие в календаре macOS.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "название события"},
+                    "date": {"type": "string", "description": "дата в формате DD.MM.YYYY"},
+                    "time": {"type": "string", "description": "время в формате HH:MM"},
+                    "duration_min": {"type": "integer", "description": "длительность в минутах"},
+                },
+                "required": ["title", "date", "time"],
+            },
+        },
+    },
 ]
 
 
@@ -532,6 +549,10 @@ def _t_get_screen_context():
     if not parts:
         return "Не удалось определить контекст экрана, сэр."
     return ", ".join(parts) + "."
+
+
+def _t_create_calendar_event(title, date, time, duration_min=60):
+    return calendar_mail.create_event(title, date, time, duration_min)
 
 
 def _t_get_weather():
@@ -665,6 +686,7 @@ EXECUTORS = {
     "summarize_youtube": _t_summarize_youtube,
     "collect_web_data": _t_collect_web_data,
     "get_screen_context": _t_get_screen_context,
+    "create_calendar_event": _t_create_calendar_event,
 }
 
 
@@ -687,11 +709,13 @@ def execute(name, arguments):
         return "Не удалось выполнить, сэр."
 
 
-def ask_with_tools(history, user_text, context_prompt=""):
-    """Один раунд tool-calling. history — список сообщений диалога (mutated).
+def ask_with_tools(history, user_text, context_prompt="", max_rounds=3):
+    """Многоэтапный tool-calling. history — список сообщений диалога (mutated).
 
-    context_prompt — дополнительный контекст (экран, память, эмоции),
-    который inject'ится в system prompt.
+    context_prompt — дополнительный контекст (экран, память, эмоции).
+
+    LLM может вызвать инструменты, получить результаты, вызвать ещё —
+    до max_rounds раундов. Если после раунда нет tool_calls — отвечаем чатом.
 
     Возвращает dict:
       {"content": str}            — обычный ответ ассистента
@@ -700,46 +724,74 @@ def ask_with_tools(history, user_text, context_prompt=""):
     system = SYSTEM_PROMPT
     if context_prompt:
         system = SYSTEM_PROMPT + " " + context_prompt
-    messages = [{"role": "system", "content": system}] + history + [
-        {"role": "user", "content": user_text}
-    ]
-    try:
-        r = requests.post(
-            f"{OLLAMA_URL}/api/chat",
-            json={
-                "model": LLM_MODEL,
-                "messages": messages,
-                "stream": False,
-                "think": False,
-                "keep_alive": LLM_KEEP_ALIVE,
-                "tools": TOOLS,
-                "options": {
-                    "num_predict": LLM_MAX_TOKENS,
-                    "temperature": LLM_TEMPERATURE,
-                    "num_thread": LLM_NUM_THREAD,
-                },
-            },
-            timeout=LLM_TIMEOUT,
-        )
-        msg = r.json().get("message", {})
-    except Exception as e:
-        log.error("Ошибка tool-calling: %s", e)
-        return {"content": "Связь с мозгом потеряна, сэр. Запущен ли Ollama?"}
 
-    tool_calls = msg.get("tool_calls") or []
-    if tool_calls:
-        results = []
+    # Копия истории для раундов tool-calling (не портим основную)
+    round_messages = list(history) + [{"role": "user", "content": user_text}]
+    all_results = []
+
+    for round_num in range(max_rounds):
+        messages = [{"role": "system", "content": system}] + round_messages
+        try:
+            r = requests.post(
+                f"{OLLAMA_URL}/api/chat",
+                json={
+                    "model": LLM_MODEL,
+                    "messages": messages,
+                    "stream": False,
+                    "think": False,
+                    "keep_alive": LLM_KEEP_ALIVE,
+                    "tools": TOOLS,
+                    "options": {
+                        "num_predict": LLM_MAX_TOKENS,
+                        "temperature": LLM_TEMPERATURE,
+                        "num_thread": LLM_NUM_THREAD,
+                    },
+                },
+                timeout=LLM_TIMEOUT,
+            )
+            msg = r.json().get("message", {})
+        except Exception as e:
+            log.error("Ошибка tool-calling (раунд %d): %s", round_num, e)
+            if all_results:
+                break
+            return {"content": "Связь с мозгом потеряна, сэр. Запущен ли Ollama?"}
+
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls:
+            # LLM не вызывает инструменты — это финальный ответ
+            content = _strip_think((msg.get("content") or "").strip())
+            history.append({"role": "user", "content": user_text})
+            history.append({"role": "assistant", "content": content})
+            if len(history) > MAX_HISTORY:
+                del history[:len(history) - MAX_HISTORY]
+            if all_results:
+                # Был tool-calling + финальный текст — озвучиваем и то, и то
+                if content:
+                    all_results.append(content)
+                return {"tool_results": all_results}
+            return {"content": content}
+
+        # Выполняем инструменты
         for tc in tool_calls:
             fn = tc.get("function", {})
             name = fn.get("name", "")
             args = fn.get("arguments", {}) or {}
-            log.info("инструмент %s(%s)", name, args)
-            results.append(execute(name, args))
+            log.info("раунд %d: инструмент %s(%s)", round_num, name, args)
+            result = execute(name, args)
+            all_results.append(result)
+            # Добавляем результат в контекст раунда для следующей итерации
+            round_messages.append({
+                "role": "assistant",
+                "content": f"Инструмент {name} выполнен: {result}",
+            })
+
+    # Исчерпали раунды, но были tool_calls — возвращаем результаты
+    if all_results:
         history.append({"role": "user", "content": user_text})
-        history.append({"role": "assistant", "content": " ".join(results)})
+        history.append({"role": "assistant", "content": " ".join(all_results)})
         if len(history) > MAX_HISTORY:
             del history[:len(history) - MAX_HISTORY]
-        return {"tool_results": results}
+        return {"tool_results": all_results}
 
     content = _strip_think((msg.get("content") or "").strip())
     history.append({"role": "user", "content": user_text})

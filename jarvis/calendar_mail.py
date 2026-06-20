@@ -14,30 +14,9 @@ import logging
 import subprocess
 
 from .geo import now as geo_now
+from .macos_utils import osa as _osa, osa_multi as _osa_multi
 
 log = logging.getLogger("jarvis.calendar_mail")
-
-
-def _osa(script, timeout=10):
-    """Выполнить AppleScript, вернуть stdout."""
-    try:
-        r = subprocess.run(["osascript", "-e", script],
-                           capture_output=True, text=True, timeout=timeout)
-        return r.stdout.strip()
-    except Exception as e:
-        log.debug("AppleScript ошибка: %s", e)
-        return ""
-
-
-def _osa_multi(script, timeout=15):
-    """Выполнить многострочный AppleScript."""
-    try:
-        r = subprocess.run(["osascript", "-"],
-                           input=script, capture_output=True, text=True, timeout=timeout)
-        return r.stdout.strip()
-    except Exception as e:
-        log.debug("AppleScript ошибка: %s", e)
-        return ""
 
 
 # --- Calendar ---
@@ -186,3 +165,92 @@ def get_mail_from_sender(sender_name):
         return f"Писем от {sender_name} не найдено, сэр."
     lines = [l.strip() for l in result.split("\n") if l.strip()]
     return f"Письма от {sender_name}: " + ". ".join(lines) + "."
+
+
+# --- Создание событий календаря ---
+
+def create_event(title, date_str, time_str, duration_min=60, calendar_name=None):
+    """Создать событие в календаре.
+
+    Параметры:
+    - title: название события
+    - date_str: дата в формате DD.MM.YYYY
+    - time_str: время в формате HH:MM
+    - duration_min: длительность в минутах (по умолчанию 60)
+    - calendar_name: имя календаря (по умолчанию первый доступный)
+    """
+    # Парсим дату и время
+    try:
+        day, month, year = date_str.split(".")
+        hour, minute = time_str.split(":")
+    except (ValueError, TypeError):
+        return "Не понял формат даты или времени, сэр. Используйте: «завтра в 15:00»."
+
+    # Определяем календарь
+    if not calendar_name:
+        calendar_name = _osa('tell application "Calendar" to get name of first calendar')
+        if not calendar_name:
+            return "Не нашёл календарь, сэр."
+
+    # Экранируем кавычки в названии
+    safe_title = title.replace('"', '\\"')
+
+    script = f'''
+    tell application "Calendar"
+        tell calendar "{calendar_name}"
+            set eventDate to (current date)
+            set day of eventDate to {int(day)}
+            set month of eventDate to {int(month)}
+            set year of eventDate to {int(year)}
+            set hours of eventDate to {int(hour)}
+            set minutes of eventDate to {int(minute)}
+            set seconds of eventDate to 0
+            set newEvent to make new event with properties {{summary:"{safe_title}", start date:eventDate, end date:(eventDate + ({duration_min} * 60))}}
+            show newEvent
+        end tell
+    end tell
+    '''
+    result = _osa_multi(script, timeout=10)
+    log.info("Создано событие: %s на %s в %s", title, date_str, time_str)
+    return f"Событие «{title}» добавлено в календарь на {date_str} в {time_str}, сэр."
+
+
+def parse_relative_date(text):
+    """Парсить относительные даты из текста: «сегодня», «завтра», «послезавтра».
+
+    Возвращает (date_str, time_str) или (None, None).
+    """
+    from .geo import now as geo_now
+    import re
+
+    now = geo_now()
+    date = None
+
+    if "сегодня" in text:
+        date = now
+    elif "послезавтра" in text:
+        from datetime import timedelta
+        date = now + timedelta(days=2)
+    elif "завтра" in text:
+        from datetime import timedelta
+        date = now + timedelta(days=1)
+
+    # Время
+    m = re.search(r"(\d{1,2})[: часов]+(\d{0,2})", text)
+    if not m:
+        # «в 15»
+        m = re.search(r"в\s+(\d{1,2})(?!\d)", text)
+        if m:
+            time_str = f"{int(m.group(1)):02d}:00"
+        else:
+            time_str = None
+    else:
+        hour = int(m.group(1))
+        minute = int(m.group(2)) if m.group(2) else 0
+        time_str = f"{hour:02d}:{minute:02d}"
+
+    if date and time_str:
+        return date.strftime("%d.%m.%Y"), time_str
+    if date and not time_str:
+        return date.strftime("%d.%m.%Y"), "10:00"  # дефолт
+    return None, None

@@ -10,12 +10,12 @@ from .config import (
     DEBUG, EMOTION_ANALYZE, FOLLOWUP_MAX_SEC, FOLLOWUP_SILENCE_SEC, OLLAMA_URL,
     STOP_WORDS, USE_TOOL_CALLING, WAKE_FAST_MODEL, WHISPER_MODEL,
 )
-from .llm import ask, ask_stream, history, is_available, load_history, reset_history
+from .llm import ask, ask_stream, get_compressed_summary, history, is_available, load_history, reset_history
 from .memory_store import get_context_str as memory_context
 from .screen import get_context_str as screen_context
 from .stt import has_wake, listen_utterance, strip_wake_word, transcribe, cleanup
 from .tools import ask_with_tools
-from .tts import load_xtts, speak, stop_speaking
+from .tts import load_xtts, speak, speak_streaming_parallel, stop_speaking
 
 log = logging.getLogger("jarvis.main")
 
@@ -30,6 +30,10 @@ def _build_context_prompt():
     и что он уже рассказывал о себе.
     """
     parts = []
+    # Сжатый контекст старого диалога
+    summary = get_compressed_summary()
+    if summary:
+        parts.append(f"Ранее мы обсуждали: {summary}")
     sc = screen_context()
     if sc:
         parts.append(sc)
@@ -47,26 +51,26 @@ def _build_context_prompt():
 
 
 def _speak_streaming(text):
-    """Озвучить ответ LLM по предложениям — первое предложение звучит быстрее.
+    """Озвучить ответ LLM по предложениям с параллельным синтезом.
 
-    Накапливает куски из ask_stream до конца предложения, озвучивает сразу.
+    Пока проигрывается предложение N, синтезируется N+1 —
+    первое предложение звучит сразу, остальные почти без паузы.
     """
     buf = ""
+    sentences = []
     for chunk in text:
         buf += chunk
-        # озвучиваем целые предложения по мере готовности
         while _SENTENCE_END.search(buf):
             m = _SENTENCE_END.search(buf)
             idx = m.end()
             sentence = buf[:idx].strip()
             buf = buf[idx:]
             if sentence:
-                log.info("Jarvis: %s", sentence)
-                speak(sentence)
-    # остаток без точки в конце
+                sentences.append(sentence)
     if buf.strip():
-        log.info("Jarvis: %s", buf.strip())
-        speak(buf.strip())
+        sentences.append(buf.strip())
+    if sentences:
+        speak_streaming_parallel(sentences)
 
 
 def respond(command):
