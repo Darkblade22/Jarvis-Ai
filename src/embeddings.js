@@ -1,7 +1,8 @@
 import { embed } from './llm.js';
 import { LLM_EMBED_MODEL, VECTORS_DIR } from './config.js';
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeJsonAtomic } from './fsutil.js';
 
 let _index = null;
 let _metadata = [];
@@ -45,7 +46,7 @@ export async function addMemory(text, meta = {}) {
 
   try {
     _index.writeIndexSync(INDEX_PATH);
-    writeFileSync(META_PATH, JSON.stringify(_metadata, null, 2), 'utf8');
+    writeJsonAtomic(META_PATH, _metadata);
   } catch {}
 
   return true;
@@ -80,6 +81,6 @@ export function clearMemory() {
     try { _index.initIndex(1000, 16, 200, 42); } catch {}
   }
   try {
-    writeFileSync(META_PATH, '[]', 'utf8');
+    writeJsonAtomic(META_PATH, []);
   } catch {}
 }

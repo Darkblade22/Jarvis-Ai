@@ -3,6 +3,14 @@ import { SCREEN_CHECK_SEC, SCREEN_CONTEXT_CATEGORIES } from './config.js';
 
 let _current = { app: '', category: '', title: '', url: '' };
 let _interval = null;
+// Опрос экрана через osascript дорог по батарее. Паузим, пока нет UI-клиентов
+// (когда окно закрыто/свёрнуто). getContext() при этом возвращает последнее значение.
+let _paused = true;
+
+export function setPaused(v) {
+  _paused = !!v;
+  if (!_paused) update(); // мгновенно обновить при возобновлении
+}
 
 const SOCIAL_DOMAINS = ['vk.com', 'instagram.com', 'twitter.com', 'x.com', 'facebook.com', 'tiktok.com', 't.me'];
 const WORK_DOMAINS = ['github.com', 'figma.com', 'notion.so', 'gitlab.com', 'Linear.app', 'jira.com'];
@@ -41,6 +49,7 @@ function categorize(app) {
 }
 
 async function update() {
+  if (_paused) return;
   try {
     const app = await getActiveApp();
     const title = await getActiveWindowTitle(app);

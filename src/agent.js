@@ -11,10 +11,28 @@ export const AGENT_SYSTEM = (
   'Только команду: без пояснений, без markdown, без обратных кавычек, одной строкой.'
 );
 
+// Денилист — это защита В ГЛУБИНУ (вторая линия). Первичный контроль — обязательное
+// подтверждение пользователя (см. DANGEROUS_TOOLS в tools.js), где показывается сама команда.
+// Здесь блокируем то, что нельзя выполнять даже с подтверждения: уничтожение данных,
+// эскалацию, персистентность, «скачать-и-выполнить», эксфильтрацию.
 const DANGEROUS_SUBSTR = [
-  'rm -rf', 'rm -r', 'sudo', 'mkfs', 'diskutil erase', 'dd if=',
-  ':(){', '> /dev/', 'shutdown', 'reboot', 'killall', 'chmod -r 000',
-  'mv / ', 'format ', 'fork', '> /dev/sda', 'eval',
+  // Уничтожение данных
+  'rm -rf', 'rm -r', 'rm -fr', 'mkfs', 'diskutil erase', 'diskutil reformat',
+  'dd if=', 'dd of=', '> /dev/', 'shred', 'srm ', ':(){', 'fork()',
+  // Привилегии / система
+  'sudo', 'shutdown', 'reboot', 'halt', 'killall', 'csrutil', 'spctl', 'nvram',
+  'chmod -r 000', 'mv / ', 'format ',
+  // Персистентность
+  'launchctl', 'crontab', 'osascript', 'defaults write',
+  'launchagents', 'launchdaemons',
+  // Скачать-и-выполнить / произвольный код (RCE-бутстрап)
+  '| bash', '|bash', '| sh', '|sh', '| zsh', '|zsh', 'curl ', 'wget ',
+  'python -c', 'python3 -c', 'perl -e', 'ruby -e', 'node -e', 'php -r',
+  'base64 -d', 'base64 --decode', 'eval ',
+  // Эксфильтрация / удалённый доступ
+  'nc ', 'ncat ', 'telnet ', 'scp ', 'sftp ', 'ssh ',
+  // Массовое удаление
+  '-delete', '-exec rm',
 ];
 
 export function isDangerous(cmd) {
@@ -24,7 +42,8 @@ export function isDangerous(cmd) {
   if (!tokens) return false;
   const binary = tokens[0];
   if (binary === 'rm' && tokens.some(t => ['-r', '-rf', '-fr', '--recursive'].includes(t))) return true;
-  if (['shutdown', 'reboot', 'halt', 'mkfs', 'dd', 'diskutil', 'sudo'].includes(binary)) return true;
+  if (['shutdown', 'reboot', 'halt', 'mkfs', 'dd', 'diskutil', 'sudo', 'shred', 'srm',
+       'launchctl', 'crontab', 'osascript', 'nc', 'ncat', 'ssh', 'scp', 'sftp'].includes(binary)) return true;
   return false;
 }
 

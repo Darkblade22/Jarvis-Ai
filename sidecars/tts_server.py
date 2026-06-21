@@ -25,20 +25,30 @@ XTTS_REFS = [
     )
 ]
 
-os.environ.setdefault("COUI_TOS_AGREED", "1")
+import threading
+
+# ВАЖНО: правильное имя переменной — COQUI_TOS_AGREED (раньше была опечатка
+# COUI_TOS_AGREED без Q, из-за чего XTTS не проходил TOS-согласие и молча
+# откатывался на роботизированный Piper).
+os.environ.setdefault("COQUI_TOS_AGREED", "1")
+
 _xtts = None
+_xtts_lock = threading.Lock()
 
 
 def get_xtts():
     global _xtts
-    if _xtts is None:
-        try:
-            from TTS.api import TTS
-            print("[tts] Loading XTTS...", flush=True)
-            _xtts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to("cpu")
-            print("[tts] XTTS ready.", flush=True)
-        except Exception as e:
-            print(f"[tts] XTTS unavailable: {e}", file=sys.stderr, flush=True)
+    if _xtts is not None:
+        return _xtts
+    with _xtts_lock:
+        if _xtts is None:
+            try:
+                from TTS.api import TTS
+                print("[tts] Loading XTTS (клон голоса JARVIS)...", flush=True)
+                _xtts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to("cpu")
+                print("[tts] XTTS ready.", flush=True)
+            except Exception as e:
+                print(f"[tts] XTTS unavailable: {e}", file=sys.stderr, flush=True)
     return _xtts
 
 
@@ -120,13 +130,23 @@ class TTSHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-class ReusableHTTPServer(http.server.HTTPServer):
+from socketserver import ThreadingMixIn
+
+
+class ReusableHTTPServer(ThreadingMixIn, http.server.HTTPServer):
+    # Многопоточный сервер: синтез XTTS долгий и не должен блокировать
+    # /health и параллельную пред-генерацию следующих фраз.
     allow_reuse_address = True
+    daemon_threads = True
+
 
 if __name__ == "__main__":
     piper_path = os.path.join(ROOT, PIPER_MODEL)
     if not os.path.exists(piper_path):
         print(f"[tts] Warning: Piper model not found at {piper_path}", file=sys.stderr, flush=True)
+
+    # Прогреваем XTTS в фоне: сервер отвечает сразу, голос JARVIS готов через ~10-30с.
+    threading.Thread(target=get_xtts, daemon=True).start()
 
     print(f"[tts] TTS server starting on port {PORT}...", flush=True)
     server = ReusableHTTPServer(("127.0.0.1", PORT), TTSHandler)

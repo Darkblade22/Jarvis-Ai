@@ -9,10 +9,12 @@ const ROOT = dirname(__dirname);
 
 const sidecars = new Map();
 
+const MAX_SIDECAR_RESTARTS = 5;
+
 export function startSidecar(name, scriptPath, port, env = {}) {
-  if (sidecars.has(name)) {
-    const existing = sidecars.get(name);
-    if (existing.proc && !existing.proc.killed) return existing.proc;
+  const existing = sidecars.get(name);
+  if (existing && existing.proc && !existing.proc.killed && existing.alive) {
+    return existing.proc;
   }
 
   if (!existsSync(scriptPath)) {
@@ -26,6 +28,13 @@ export function startSidecar(name, scriptPath, port, env = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  const meta = {
+    proc, port, scriptPath, env,
+    restarts: existing ? existing.restarts : 0,
+    stopped: false,
+    alive: true,
+  };
+
   proc.stdout?.on('data', (data) => {
     const text = data.toString().trim();
     if (text) console.log(`[sidecar:${name}] ${text}`);
@@ -37,11 +46,23 @@ export function startSidecar(name, scriptPath, port, env = {}) {
   });
 
   proc.on('exit', (code) => {
+    meta.alive = false;
     console.log(`[sidecar] ${name} exited with code ${code}`);
-    sidecars.delete(name);
+    if (meta.stopped) return;
+    if (meta.restarts >= MAX_SIDECAR_RESTARTS) {
+      console.error(`[sidecar] ${name}: слишком много падений, перезапуск остановлен.`);
+      return;
+    }
+    const delay = Math.min(30000, 1000 * Math.pow(2, meta.restarts));
+    meta.restarts++;
+    console.log(`[sidecar] ${name}: перезапуск через ${delay}ms (попытка ${meta.restarts})`);
+    const t = setTimeout(() => {
+      if (!meta.stopped) startSidecar(name, scriptPath, port, env);
+    }, delay);
+    t.unref?.();
   });
 
-  sidecars.set(name, { proc, port });
+  sidecars.set(name, meta);
   return proc;
 }
 
@@ -59,8 +80,11 @@ export function startTTS() {
 
 export function stopSidecar(name) {
   const s = sidecars.get(name);
-  if (s?.proc) {
-    try { s.proc.kill('SIGTERM'); } catch {}
+  if (s) {
+    s.stopped = true; // запрещаем авто-рестарт
+    if (s.proc) {
+      try { s.proc.kill('SIGTERM'); } catch {}
+    }
   }
   sidecars.delete(name);
 }

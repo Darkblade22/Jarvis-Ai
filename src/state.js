@@ -3,7 +3,6 @@ export const state = {
   isSpeaking: false,
   isListening: false,
   inDialog: false,
-  autopilotActive: false,
 };
 
 export function setSuppressFollowup(value) {
@@ -15,5 +14,4 @@ export function reset() {
   state.isSpeaking = false;
   state.isListening = false;
   state.inDialog = false;
-  state.autopilotActive = false;
 }

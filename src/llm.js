@@ -1,7 +1,17 @@
 import {
-  OLLAMA_URL, LLM_MODEL, LLM_TIMEOUT, LLM_MAX_TOKENS,
+  OLLAMA_URL, LLM_MODEL, LLM_EMBED_MODEL, LLM_TIMEOUT, LLM_MAX_TOKENS,
   LLM_TEMPERATURE, LLM_KEEP_ALIVE, LLM_NUM_THREAD,
 } from './config.js';
+
+// Активная модель: по умолчанию из конфига. startServer может переопределить её
+// через setActiveModel(), если сконфигурированная модель не загружена в Ollama.
+let _activeModel = LLM_MODEL;
+export function setActiveModel(model) {
+  if (model && typeof model === 'string') _activeModel = model;
+}
+export function getActiveModel() {
+  return _activeModel;
+}
 
 export function stripThink(text) {
   if (text.includes('</think>')) {
@@ -16,7 +26,7 @@ export function stripThink(text) {
 export async function generate(prompt, system = '', opts = {}) {
   const numPredict = opts.numPredict ?? 120;
   const temperature = opts.temperature ?? 0.0;
-  const model = opts.model ?? LLM_MODEL;
+  const model = opts.model ?? _activeModel;
 
   try {
     const res = await fetch(`${OLLAMA_URL}/api/generate`, {
@@ -46,7 +56,7 @@ export async function generate(prompt, system = '', opts = {}) {
 }
 
 export async function chat(messages, opts = {}) {
-  const model = opts.model ?? LLM_MODEL;
+  const model = opts.model ?? _activeModel;
   const stream = opts.stream ?? false;
   const tools = opts.tools;
   const signal = opts.signal;

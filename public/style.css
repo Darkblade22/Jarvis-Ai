@@ -6,7 +6,7 @@
   --accent-dim: #00688a;
   --accent-glow: rgba(0, 212, 255, 0.3);
   --text: #e0e0e8;
-  --text-dim: #606068;
+  --text-dim: #8b8b96;
   --danger: #ff3366;
   --success: #00ff88;
   --warning: #ffaa00;
@@ -28,7 +28,10 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-height: 100vh;
+  /* Фиксируем высоту окна: чат (#messages) забирает остаток через flex:1 и
+     скроллится, а шапка и панель управления всегда остаются на виду. */
+  height: 100vh;
+  overflow: hidden;
   padding: 10px 20px;
   padding-top: 36px;
   gap: 12px;
@@ -43,7 +46,15 @@ body {
   justify-content: space-between;
   align-items: center;
   padding: 5px 0;
+  min-height: 30px;
+  /* Вся шапка — зона перетаскивания окна (frameless macOS). */
   -webkit-app-region: drag;
+}
+
+/* Интерактивные элементы внутри шапки не должны тащить окно. */
+#topbar button,
+#topbar .btn-icon {
+  -webkit-app-region: no-drag;
 }
 
 #brand {
@@ -278,6 +289,17 @@ body {
   font-size: 12px;
 }
 
+.msg.tool summary {
+  cursor: pointer;
+  list-style: revert;
+}
+.msg.tool .tool-full {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, 'SF Mono', monospace;
+}
+
 .msg.system {
   align-self: center;
   background: transparent;
@@ -327,6 +349,24 @@ body {
 .btn-small {
   padding: 7px 10px;
   font-size: 12px;
+}
+
+/* Активный тумблер (например, фоновое прослушивание). */
+.btn.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+.btn.active::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 6px var(--success);
+  animation: pulse 1.4s ease-in-out infinite;
 }
 
 #text-form {
@@ -451,12 +491,222 @@ kbd {
   width: 50px;
 }
 
+/* === Планировщик === */
+#topbar-actions { display: flex; align-items: center; gap: 4px; }
+
+#planner-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 120;
+  padding: 16px;
+}
+
+#planner-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-dim);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 860px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#planner-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--accent-dim);
+}
+
+#planner-header h2 {
+  flex: 1;
+  text-align: center;
+  font-size: 17px;
+  color: var(--accent);
+}
+
+#planner-week {
+  padding: 14px 18px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.day-card {
+  background: var(--bg-input);
+  border: 1px solid var(--accent-dim);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.day-card.today {
+  border-color: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.day-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: capitalize;
+}
+
+.day-head .day-date { font-size: 11px; color: var(--text-dim); font-weight: 400; }
+
+.plan-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 3px 0;
+}
+
+.plan-item input[type="checkbox"] {
+  width: 15px; height: 15px; accent-color: var(--accent); flex-shrink: 0;
+}
+
+.plan-item .pi-time { color: var(--accent); font-variant-numeric: tabular-nums; min-width: 38px; }
+.plan-item .pi-title { flex: 1; word-break: break-word; }
+.plan-item.done .pi-title { text-decoration: line-through; color: var(--text-dim); }
+.plan-item .pi-del {
+  background: none; border: none; color: var(--text-dim); cursor: pointer;
+  font-size: 14px; padding: 0 2px; line-height: 1;
+}
+.plan-item .pi-del:hover { color: var(--danger); }
+
+.day-empty { font-size: 12px; color: var(--text-dim); font-style: italic; }
+
+.day-add {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.day-add input[type="time"] {
+  width: 78px;
+  background: var(--bg); border: 1px solid var(--accent-dim); color: var(--text);
+  border-radius: 7px; padding: 4px 6px; font-size: 12px; outline: none;
+}
+.day-add input[type="text"] {
+  flex: 1; min-width: 0;
+  background: var(--bg); border: 1px solid var(--accent-dim); color: var(--text);
+  border-radius: 7px; padding: 4px 8px; font-size: 12px; outline: none;
+}
+.day-add input:focus { border-color: var(--accent); }
+.day-add button {
+  background: var(--accent-dim); border: none; color: var(--text);
+  border-radius: 7px; padding: 4px 9px; font-size: 14px; cursor: pointer;
+}
+
+#planner-analysis {
+  margin: 0 18px 12px;
+  padding: 12px 14px;
+  background: var(--bg-input);
+  border: 1px solid var(--accent-dim);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+#planner-footer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 18px;
+  border-top: 1px solid var(--accent-dim);
+}
+#planner-analyze { flex: 1; justify-content: center; }
+
+@media (max-width: 640px) {
+  #planner-week { grid-template-columns: 1fr; }
+}
+
 /* === Scrollbar === */
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--accent-dim); border-radius: 3px; }
 
 .hidden { display: none !important; }
+
+/* === Онбординг === */
+#onboarding {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+  padding: 20px;
+}
+
+#onboarding-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-dim);
+  border-radius: 16px;
+  max-width: 420px;
+  width: 100%;
+  padding: 24px;
+  text-align: center;
+}
+
+#onboarding-card h2 { color: var(--accent); font-size: 20px; margin-bottom: 10px; }
+#onboarding-card p { font-size: 14px; color: var(--text); margin-bottom: 12px; }
+#onboarding-card ul { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+
+.onboard-example {
+  background: var(--bg-input);
+  border: 1px solid var(--accent-dim);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--accent);
+  cursor: pointer;
+  transition: var(--transition);
+}
+.onboard-example:hover { border-color: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+.onboard-hint { font-size: 12px; color: var(--text-dim); }
+#onboarding-card code { color: var(--success); }
+#onboarding-card #onboarding-close { margin-top: 6px; }
+
+#settings-status {
+  font-size: 13px;
+  color: var(--success);
+  text-align: center;
+  min-height: 18px;
+}
+
+/* === Доступность: уважать prefers-reduced-motion (батарея + вестибулярные нарушения) === */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* === Видимый фокус для клавиатурной навигации === */
+button:focus-visible, input:focus-visible, select:focus-visible, .onboard-example:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* === Responsive === */
 @media (max-width: 600px) {
