@@ -1,6 +1,7 @@
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { STORE_FILE, FACTS_FILE, MEMORY_DIR } from './config.js';
 import { writeJsonAtomic } from './fsutil.js';
+import * as embeddings from './embeddings.js';
 
 let _store = null;
 
@@ -149,6 +150,9 @@ export function addFact(text) {
   if (!s.facts.includes(text)) {
     s.facts.push(text);
     save();
+    // Индексируем в вектор-базу для семантического поиска (не блокируя; тихо
+    // деградирует, если embed-модель недоступна).
+    embeddings.addMemory(text, { type: 'fact' }).catch(() => {});
   }
   return `Запомнил: ${text}, сэр.`;
 }

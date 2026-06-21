@@ -44,7 +44,21 @@ function setOrbState(st) {
 function addMessage(text, role) {
   const div = document.createElement('div');
   div.className = `msg ${role}`;
-  div.textContent = text;
+  div.dataset.text = text;
+  // Длинный вывод инструментов сворачиваем, чтобы не засорять чат.
+  if (role === 'tool' && text && text.length > 160) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = text.slice(0, 80).trim() + '…';
+    const body = document.createElement('div');
+    body.className = 'tool-full';
+    body.textContent = text;
+    details.appendChild(summary);
+    details.appendChild(body);
+    div.appendChild(details);
+  } else {
+    div.textContent = text;
+  }
   messages.appendChild(div);
   messages.scrollTop = messages.scrollHeight;
   saveConversationLocal();
@@ -53,7 +67,7 @@ function addMessage(text, role) {
 function saveConversationLocal() {
   const msgs = [];
   for (const el of messages.children) {
-    msgs.push({ text: el.textContent, role: el.className.replace('msg ', '') });
+    msgs.push({ text: el.dataset.text ?? el.textContent, role: el.className.replace('msg ', '') });
   }
   localStorage.setItem('jarvis_conversation', JSON.stringify(msgs.slice(-50)));
 }
@@ -62,10 +76,7 @@ function loadConversationLocal() {
   try {
     const data = JSON.parse(localStorage.getItem('jarvis_conversation') || '[]');
     for (const m of data) {
-      const div = document.createElement('div');
-      div.className = `msg ${m.role}`;
-      div.textContent = m.text;
-      messages.appendChild(div);
+      addMessage(m.text, m.role);
     }
     messages.scrollTop = messages.scrollHeight;
   } catch {}
@@ -118,6 +129,8 @@ function handleMessage(msg) {
         }
       }
       loadSettings();
+      checkOllamaStatus();
+      maybeShowOnboarding();
       break;
 
     case 'thinking':
@@ -386,47 +399,139 @@ document.addEventListener('keydown', (e) => {
 });
 
 // === Settings ===
-settingsBtn.addEventListener('click', async () => {
+const setEmotion = document.getElementById('set-emotion');
+const setTools = document.getElementById('set-tools');
+const setCity = document.getElementById('set-city');
+const setMorning = document.getElementById('set-morning');
+const setEvening = document.getElementById('set-evening');
+const settingsStatus = document.getElementById('settings-status');
+
+let _currentSettings = {};
+
+async function openSettings() {
   settingsOverlay.classList.remove('hidden');
-  const res = await apiFetch('/api/status');
-  const data = await res.json();
+  // Список моделей + текущие настройки
+  let models = [];
+  try {
+    const statusRes = await apiFetch('/api/status');
+    const statusData = await statusRes.json();
+    models = statusData.models || [];
+  } catch {}
+
+  try {
+    const res = await apiFetch('/api/settings');
+    _currentSettings = await res.json();
+  } catch { _currentSettings = {}; }
+
   const modelSelect = document.getElementById('set-model');
   modelSelect.innerHTML = '';
-  for (const m of data.models || []) {
+  const opts = new Set(models);
+  if (_currentSettings.llm_model) opts.add(_currentSettings.llm_model);
+  for (const m of opts) {
     const opt = document.createElement('option');
-    opt.value = m;
-    opt.textContent = m;
+    opt.value = m; opt.textContent = m;
+    if (m === _currentSettings.llm_model) opt.selected = true;
     modelSelect.appendChild(opt);
   }
-});
+  if (setEmotion) setEmotion.checked = !!_currentSettings.emotion;
+  if (setTools) setTools.checked = _currentSettings.tool_calling !== false;
+  if (setCity && _currentSettings.city) setCity.value = _currentSettings.city;
+  if (setMorning && _currentSettings.morning_hour != null) setMorning.value = _currentSettings.morning_hour;
+  if (setEvening && _currentSettings.evening_hour != null) setEvening.value = _currentSettings.evening_hour;
+  if (settingsStatus) settingsStatus.textContent = '';
+}
 
-settingsClose.addEventListener('click', () => {
+settingsBtn.addEventListener('click', openSettings);
+
+async function saveSettings() {
+  const patch = {
+    llm_model: document.getElementById('set-model').value,
+    emotion: setEmotion ? setEmotion.checked : undefined,
+    tool_calling: setTools ? setTools.checked : undefined,
+    city: setCity ? setCity.value : undefined,
+    morning_hour: setMorning ? setMorning.value : undefined,
+    evening_hour: setEvening ? setEvening.value : undefined,
+  };
+  try {
+    const res = await apiFetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    _currentSettings = await res.json();
+    if (settingsStatus) {
+      settingsStatus.textContent = 'Сохранено ✓';
+      setTimeout(() => { if (settingsStatus) settingsStatus.textContent = ''; }, 2000);
+    }
+  } catch {
+    if (settingsStatus) settingsStatus.textContent = 'Ошибка сохранения';
+  }
+}
+
+function closeSettings() {
+  saveSettings();
   settingsOverlay.classList.add('hidden');
-});
+}
+
+settingsClose.addEventListener('click', closeSettings);
 
 settingsOverlay.addEventListener('click', (e) => {
-  if (e.target === settingsOverlay) {
-    settingsOverlay.classList.add('hidden');
-  }
+  if (e.target === settingsOverlay) closeSettings();
 });
 
+// loadSettings вызывается на connect — подгружает текущие значения без открытия панели.
 async function loadSettings() {
   try {
     const res = await apiFetch('/api/settings');
-    const s = await res.json();
-    const modelSelect = document.getElementById('set-model');
-    if (modelSelect && s.llm_model) {
-      const opt = document.createElement('option');
-      opt.value = s.llm_model;
-      opt.textContent = s.llm_model;
-      modelSelect.appendChild(opt);
+    _currentSettings = await res.json();
+  } catch {}
+}
+
+// === Статус Ollama (офлайн-индикатор) ===
+async function checkOllamaStatus() {
+  try {
+    const res = await apiFetch('/api/status');
+    const data = await res.json();
+    if (!data.online) {
+      modelInfo.textContent = '⚠ Ollama офлайн — запустите: ollama serve';
+      modelInfo.style.color = 'var(--warning)';
+    } else {
+      modelInfo.style.color = '';
+      const model = (data.models && data.models[0]) || '';
+      modelInfo.textContent = `Инструментов: ${data.tools}${model ? ' · ' + model : ''}`;
     }
   } catch {}
 }
 
+// === Онбординг (первый запуск) ===
+function maybeShowOnboarding() {
+  if (localStorage.getItem('jarvis_onboarded')) return;
+  const onboard = document.getElementById('onboarding');
+  if (onboard) onboard.classList.remove('hidden');
+}
+
+function dismissOnboarding() {
+  const onboard = document.getElementById('onboarding');
+  if (onboard) onboard.classList.add('hidden');
+  localStorage.setItem('jarvis_onboarded', '1');
+}
+
+const onboardClose = document.getElementById('onboarding-close');
+if (onboardClose) onboardClose.addEventListener('click', dismissOnboarding);
+
+// Клик по примеру команды — подставить в поле ввода
+document.querySelectorAll('.onboard-example').forEach(el => {
+  el.addEventListener('click', () => {
+    textInput.value = el.textContent.replace(/^«|»$/g, '');
+    dismissOnboarding();
+    textInput.focus();
+  });
+});
+
 // === Init ===
 loadConversationLocal();
 connect();
+setInterval(checkOllamaStatus, 30000);
 
 // PWA service worker
 if ('serviceWorker' in navigator) {

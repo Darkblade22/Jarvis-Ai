@@ -46,25 +46,28 @@ export function trimHistory() {
 async function maybeCompress() {
   if (_history.length <= MAX_HISTORY + COMPRESS_OVERFLOW) return;
 
-  const toCompress = _history.slice(0, _history.length - MAX_HISTORY);
-  const recent = _history.slice(_history.length - MAX_HISTORY);
+  const removeCount = _history.length - MAX_HISTORY;
+  const toCompress = _history.slice(0, removeCount);
 
-  const textParts = toCompress.map(msg => {
+  const fullText = toCompress.map(msg => {
     const prefix = msg.role === 'user' ? 'Пользователь' : 'Джарвис';
     return `${prefix}: ${msg.content}`;
-  });
-  const fullText = textParts.join('\n');
+  }).join('\n');
 
-  const summary = await generate(
-    `Сделай краткую выжимку этого диалога (1-2 предложения, на русском):\n\n${fullText}`,
-    'Ты делатель выжимок. Отвечай 1-2 предложениями на русском.',
-    { numPredict: 80, temperature: 0.0 }
-  );
+  // Выжимка вытесняемых сообщений (best-effort). При недоступности LLM просто
+  // пропускаем выжимку, но историю всё равно обрезаем, чтобы не росла бесконечно.
+  try {
+    const prev = _compressedSummary ? _compressedSummary + ' ' : '';
+    const summary = await generate(
+      `Сделай краткую выжимку этого диалога (1-2 предложения, на русском):\n\n${fullText}`,
+      'Ты делатель выжимок. Отвечай 1-2 предложениями на русском.',
+      { numPredict: 80, temperature: 0.0 }
+    );
+    if (summary) _compressedSummary = (prev + summary).slice(-600);
+  } catch { /* нет LLM — пропускаем выжимку */ }
 
-  if (summary) {
-    _compressedSummary = summary;
-    _history = recent;
-  }
+  // Обрезаем НА МЕСТЕ — сохраняем ссылку на массив (её держат вызывающие).
+  _history.splice(0, removeCount);
 }
 
 export function getCompressedSummary() {
@@ -73,7 +76,8 @@ export function getCompressedSummary() {
 
 export function addToHistory(role, content) {
   _history.push({ role, content });
-  trimHistory();
+  // Не обрезаем здесь: даём истории дорасти до порога сжатия (maybeCompress в
+  // saveHistory), чтобы вытесняемые сообщения попадали в выжимку, а не терялись.
 }
 
 export async function saveHistory() {

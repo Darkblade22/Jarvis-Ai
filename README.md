@@ -2,7 +2,8 @@
 
 Локальный голосовой ИИ-ассистент для macOS в стиле J.A.R.V.I.S. из Iron Man.
 Работает на **локальных моделях** (Ollama) — без платных API.
-Web-сервер с Realtime (Express + WebSocket + WebRTC).
+Web-сервер (Express + WebSocket) с локальным интерфейсом.
+Доступ только с localhost, защищён локальным токеном.
 
 ## Возможности
 
@@ -12,7 +13,7 @@ Web-сервер с Realtime (Express + WebSocket + WebRTC).
 - Таймеры и напоминания
 - Создание папок и заметок
 - Управление музыкой (Яндекс Музыка, media keys)
-- 62 инструмента для LLM tool-calling
+- 59 инструментов для LLM tool-calling (опасные требуют подтверждения)
 
 ### Контекст экрана
 - Какое приложение активно (VS Code → код, Figma → дизайн, браузер → поиск)
@@ -20,8 +21,9 @@ Web-сервер с Realtime (Express + WebSocket + WebRTC).
 - Заголовок окна
 
 ### Долговременная память + Векторная память
-- Проекты, задачи, цели, факты (JSON)
+- Проекты, задачи, цели, факты (JSON, атомарная запись)
 - Семантический поиск через Ollama embeddings + hnswlib
+  (с фолбэком на подстрочный поиск, если embed-модель не установлена)
 
 ### Web-сервер + Realtime
 - Express REST API: `/api/chat`, `/api/command`, `/api/status`, `/api/tools`
@@ -29,27 +31,22 @@ Web-сервер с Realtime (Express + WebSocket + WebRTC).
 - WebRTC фронтенд с интерфейсом JARVIS (орб)
 
 ### Браузерная автоматизация
-- **Playwright CDP** для полноценного управления браузером
-- Navigate, click, type, screenshot, evaluate JS, collect data
-- Заполнение форм, прокрутка, ожидание элементов
+- Управление Safari/Chrome через AppleScript
+- Navigate, click, type, сбор текста и ссылок, прокрутка, скриншот
+- Заполнение форм (выполнение произвольного JS отключено по безопасности)
 
 ### Vision (анализ изображений)
 - Анализ скриншота экрана через Ollama llava
 - Описание изображений, OCR, сравнение скриншотов
 
-### AI-разработчик (code-agent)
-- Чтение и редактирование кода
+### Работа с кодом
+- Чтение и точечное редактирование файлов (в песочнице $HOME)
 - Поиск по кодовой базе
-- Git status/diff, запуск тестов, установка пакетов
-- AI-генерация правок кода
+- Git status/diff, запуск тестов, установка пакетов (с подтверждением)
 
-### Автопилот
-- Автономный режим: LLM сама ставит задачи и выполняет
-- Разбивает цель на шаги, исполняет через tool-calling
-
-### Веб-поиск + чтение страниц
-- Локальная альтернатива Perplexity: поиск + LLM суммаризация
-- Чтение страниц: fetch + readability + turndown → markdown
+### Веб-поиск
+- Открытие поиска в браузере + быстрые ссылки (курсы валют, погода)
+- Новости из RSS с тематической фильтрацией
 
 ### YouTube
 - Пересказ видео через субтитры (yt-dlp + LLM)
@@ -81,26 +78,23 @@ jarvis/
 ├── .env.example             конфигурация
 ├── migrate-data.js          миграция данных Python → Node
 │
-├── src/ (29 модулей)
+├── src/ (27 модулей)
 │   ├── config.js            все настройки + .env
 │   ├── osa.js               macOS мост (osascript, open, say)
 │   ├── state.js             shared runtime state
+│   ├── settings.js          рантайм-настройки из UI (персистентные)
 │   ├── llm.js               Ollama HTTP: chat, generate, stream, embed
 │   ├── history.js           журнал диалогов + компрессия
-│   ├── tools.js             62 инструмента + dynamic selection + multi-round
+│   ├── tools.js             59 инструментов + dynamic selection + multi-round
 │   ├── commands.js          локальные команды Mac (без LLM)
 │   ├── memory.js            проекты/задачи/цели/факты
+│   ├── embeddings.js        Ollama embeddings + hnswlib (семантическая память)
 │   ├── agent.js             shell-агент + isDangerous()
+│   ├── sanitize.js          экранирование + песочница путей
+│   ├── fsutil.js            атомарная запись файлов
 │   ├── audio.js             SoX микрофон + VAD + STT + wake-word
 │   ├── tts.js               саундборд → Piper → say, кэш, streaming
-│   ├── browser.js           Playwright CDP
-│   ├── browser-agent.js     AppleScript браузер (fallback)
-│   ├── vision.js            (в tools.js: llava vision)
-│   ├── code-agent.js        AI-разработчик
-│   ├── autopilot.js         автономный режим
-│   ├── embeddings.js        Ollama embeddings + hnswlib
-│   ├── firecrawl.js         чтение страниц (readability + turndown)
-│   ├── perplexity.js        веб-поиск + LLM суммаризация
+│   ├── browser-agent.js     управление браузером (AppleScript)
 │   ├── screen.js            контекст экрана
 │   ├── geo.js               геолокация, время, погода
 │   ├── news.js              RSS-новости
@@ -274,7 +268,7 @@ npm test
 ## Архитектура
 
 ```
-Браузер (WebRTC)  ←──WebSocket──→  server.js  ←──HTTP──→  Ollama (LLM)
+Браузер (WebSocket) ←─WebSocket─→  server.js  ←──HTTP──→  Ollama (LLM)
      ↓                                   ↓                      ↓
   микрофон                          tools.js (62)          qwen2.5:7b
   аудио стрим                       commands.js            llava (vision)
@@ -284,7 +278,7 @@ npm test
 
 ### Tool-calling с динамическим выбором
 
-62 инструмента — слишком много для одного запроса к Ollama. Используется
+59 инструментов — слишком много для одного запроса к Ollama. Используется
 **динамический выбор**: на основе текста запроса отбираются 11-30
 релевантных инструментов (базовые + тематические).
 
@@ -323,6 +317,21 @@ npm test
 - `audio` — аудио данные (WebRTC)
 - `stop_speaking` — остановить озвучку
 - `reset_history` — сброс контекста
+
+## Безопасность и приватность
+
+- **Только localhost.** Сервер слушает `127.0.0.1` и защищён локальным токеном
+  (генерируется при старте, внедряется в страницу). API и WebSocket недоступны
+  по сети; есть проверка Host (анти-DNS-rebinding).
+- **Подтверждение опасных действий.** `run_shell`, `write_file`, `edit_code`,
+  `send_email`, `install_package`, `forget_topic` требуют явного подтверждения;
+  через REST без канала подтверждения — отклоняются.
+- **Песочница файлов.** Файловые инструменты работают только внутри `$HOME` и не
+  трогают чувствительные пути (`~/.ssh`, `~/Library/LaunchAgents`, дотфайлы).
+- **Защита от prompt-injection.** Контент веб-страниц, писем и новостей подаётся
+  модели как данные, а не команды; выполнение произвольного JS в браузере отключено.
+- **Локальность.** LLM, STT, TTS и embeddings работают локально (Ollama + Python-
+  сайдкары); память и диалоги хранятся в `memory/` и не коммитятся в git.
 
 ## Лицензия
 MIT — см. [LICENSE](LICENSE).

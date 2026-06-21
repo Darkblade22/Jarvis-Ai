@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 
-import { PORT, SYSTEM_PROMPT, USE_TOOL_CALLING, STOP_WORDS, LLM_MODEL } from './src/config.js';
+import { PORT, SYSTEM_PROMPT, STOP_WORDS, LLM_MODEL } from './src/config.js';
 import { isAvailable, listModels, chatStream, stripThink, chat, setActiveModel } from './src/llm.js';
 import { loadHistory, getHistory, resetHistory, getCompressedSummary, saveHistory, addToHistory } from './src/history.js';
 import { handleCommand } from './src/commands.js';
@@ -15,6 +15,7 @@ import { askWithTools, getToolCount, getRelevantTools, execute } from './src/too
 import { getContextStr as screenContext } from './src/screen.js';
 import { getContextStr as memoryContext } from './src/memory.js';
 import { state } from './src/state.js';
+import * as settings from './src/settings.js';
 import * as screen from './src/screen.js';
 import { speak, stopSpeaking, speakStreamingParallel, pregenerate } from './src/tts.js';
 import { hasWake, stripWakeWord, listenAndTranscribe, cleanup, transcribe } from './src/audio.js';
@@ -84,6 +85,17 @@ app.use(express.static(join(ROOT, 'public'), {
 app.use('/api', (req, res, next) => {
   const token = req.headers['x-jarvis-token'] || req.query.token;
   if (token !== API_TOKEN) return res.status(401).json({ error: 'unauthorized' });
+  next();
+});
+
+// Rate-limit на дорогие эндпоинты (защита от runaway-нагрузки на локальную модель).
+const _rl = { count: 0, reset: 0 };
+const RL_MAX_PER_MIN = 60;
+app.use(['/api/chat', '/api/command'], (req, res, next) => {
+  const now = Date.now();
+  if (now > _rl.reset) { _rl.count = 0; _rl.reset = now + 60000; }
+  if (_rl.count >= RL_MAX_PER_MIN) return res.status(429).json({ error: 'Слишком много запросов, сэр.' });
+  _rl.count++;
   next();
 });
 
@@ -182,24 +194,15 @@ app.get('/api/screen', (req, res) => {
   res.json(screen.getContext());
 });
 
-app.get('/api/settings', async (req, res) => {
-  const { LLM_MODEL, LLM_VISION_MODEL, TTS_USE_SAY_ONLY, TTS_SAY_VOICE,
-    WHISPER_MODEL, DEFAULT_CITY, DEFAULT_TIMEZONE,
-    BRIEFING_MORNING_HOUR, BRIEFING_EVENING_HOUR, USE_TOOL_CALLING,
-    EMOTION_ANALYZE } = await import('./src/config.js');
-  res.json({
-    llm_model: LLM_MODEL,
-    vision_model: LLM_VISION_MODEL,
-    tts_say_only: TTS_USE_SAY_ONLY,
-    tts_voice: TTS_SAY_VOICE,
-    whisper_model: WHISPER_MODEL,
-    city: DEFAULT_CITY,
-    timezone: DEFAULT_TIMEZONE,
-    morning_hour: BRIEFING_MORNING_HOUR,
-    evening_hour: BRIEFING_EVENING_HOUR,
-    tool_calling: USE_TOOL_CALLING,
-    emotion: EMOTION_ANALYZE,
-  });
+app.get('/api/settings', (req, res) => {
+  res.json(settings.getAll());
+});
+
+app.post('/api/settings', (req, res) => {
+  const applied = settings.update(req.body || {});
+  // Применяем то, что можно безопасно менять на лету.
+  setActiveModel(applied.llm_model);
+  res.json(applied);
 });
 
 // === Core message processing (shared by REST + WS) ===
@@ -232,7 +235,7 @@ async function processUserMessage(text, ws) {
   }
 
   // 3. Tool-calling with full context
-  if (USE_TOOL_CALLING) {
+  if (settings.get('tool_calling')) {
     const ctx = buildContextPrompt();
     const history = getHistory();
     const opts = {
@@ -324,6 +327,7 @@ wss.on('connection', (ws, req) => {
     return;
   }
   clients.add(ws);
+  screen.setPaused(false); // есть активный клиент — включаем опрос экрана
   console.log('[ws] client connected, total:', clients.size);
 
   ws.on('message', async (data) => {
@@ -343,6 +347,7 @@ wss.on('connection', (ws, req) => {
       pending.resolve(false);
       _pendingConfirms.delete(ws);
     }
+    if (clients.size === 0) screen.setPaused(true); // нет клиентов — паузим опрос экрана
     console.log('[ws] client disconnected, total:', clients.size);
   });
 
@@ -495,12 +500,15 @@ export async function startServer() {
     console.log('✅ Ollama:', models.join(', ') || '(нет моделей)');
     // Fallback: если сконфигурированной модели нет в Ollama — берём доступную,
     // чтобы ассистент не оставался без «мозга» из-за неверного тега в .env.
-    if (models.length && !models.includes(LLM_MODEL)) {
+    const wanted = settings.get('llm_model') || LLM_MODEL;
+    if (models.length && !models.includes(wanted)) {
       const pick = models.find(m => m.startsWith('qwen') && !m.includes('embed') && !m.includes('coder'))
         || models.find(m => !m.includes('embed') && !m.includes('llava') && !m.includes('coder'))
         || models[0];
       setActiveModel(pick);
-      console.warn(`⚠️  Модель «${LLM_MODEL}» не найдена в Ollama. Использую «${pick}».`);
+      console.warn(`⚠️  Модель «${wanted}» не найдена в Ollama. Использую «${pick}».`);
+    } else if (models.length) {
+      setActiveModel(wanted);
     }
   }
 

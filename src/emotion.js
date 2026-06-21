@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { EMOTION_ANALYZE } from './config.js';
+import * as settings from './settings.js';
 
 let _lastEmotion = 'нейтральное';
 
@@ -46,5 +46,5 @@ export function getEmotionContext() {
 }
 
 export function isEnabled() {
-  return EMOTION_ANALYZE;
+  return settings.get('emotion');
 }

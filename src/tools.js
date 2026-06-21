@@ -6,13 +6,14 @@ import { readdirSync, readFileSync, writeFileSync, existsSync, statSync } from '
 
 import {
   OLLAMA_URL, LLM_MODEL, LLM_MAX_TOKENS, LLM_TEMPERATURE,
-  LLM_KEEP_ALIVE, LLM_NUM_THREAD, LLM_TIMEOUT, MAX_HISTORY,
+  LLM_KEEP_ALIVE, LLM_NUM_THREAD, LLM_TIMEOUT,
   APPS, MONTHS_RU,
 } from './config.js';
 import { chat, stripThink, generate } from './llm.js';
 import { saveHistory } from './history.js';
 import * as cmd from './commands.js';
 import * as memory from './memory.js';
+import * as embeddings from './embeddings.js';
 import * as calendarMail from './calendar-mail.js';
 import * as youtube from './youtube.js';
 import * as browserAgent from './browser-agent.js';
@@ -376,6 +377,12 @@ executors.set('install_package', async ({ package: pkg }) => {
 executors.set('search_memory', async ({ query }) => {
   const facts = memory.getFacts();
   if (!facts.length) return 'В памяти пока ничего нет, сэр.';
+  // Семантический поиск (если доступна embed-модель), иначе — подстрочный.
+  try {
+    const hits = await embeddings.searchMemory(query, 5);
+    const texts = hits.map(h => h.text).filter(Boolean);
+    if (texts.length) return 'Вот что я вспомнил, сэр: ' + texts.join('; ') + '.';
+  } catch { /* нет embed-модели — фолбэк ниже */ }
   const low = query.toLowerCase();
   const matched = facts.filter(f => f.toLowerCase().includes(low));
   if (matched.length) return 'Вот что я вспомнил, сэр: ' + matched.join('; ') + '.';
@@ -554,8 +561,7 @@ export async function askWithTools(history, userText, contextPrompt = '', opts =
       const content = stripThink((msg.content || '').trim());
       history.push({ role: 'user', content: userText });
       history.push({ role: 'assistant', content });
-      if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
-      await flushHistory();
+      await flushHistory(); // обрезка/сжатие — в saveHistory→maybeCompress
       if (allResults.length) {
         if (content) allResults.push(content);
         return { toolResults: allResults };
@@ -581,7 +587,6 @@ export async function askWithTools(history, userText, contextPrompt = '', opts =
   if (allResults.length) {
     history.push({ role: 'user', content: userText });
     history.push({ role: 'assistant', content: allResults.join(' ') });
-    if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
     await flushHistory();
     return { toolResults: allResults };
   }
@@ -589,7 +594,6 @@ export async function askWithTools(history, userText, contextPrompt = '', opts =
   const content = stripThink((msg?.content || '').trim());
   history.push({ role: 'user', content: userText });
   history.push({ role: 'assistant', content });
-  if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
   await flushHistory();
   return { content };
 }
