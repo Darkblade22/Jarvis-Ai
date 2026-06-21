@@ -237,6 +237,7 @@ export const STORE_FILE = join(MEMORY_DIR, 'store.json');
 export const FACTS_FILE = join(MEMORY_DIR, 'facts.json');
 export const BRIEFING_FILE = join(MEMORY_DIR, 'briefing.json');
 export const WORKLOG_FILE = join(MEMORY_DIR, 'worklog.json');
+export const PLANNER_FILE = join(MEMORY_DIR, 'planner.json');
 export const VECTORS_DIR = join(MEMORY_DIR, 'vectors');
 
 // === Брифинг ===

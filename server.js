@@ -22,6 +22,7 @@ import { hasWake, stripWakeWord, listenAndTranscribe, cleanup, transcribe } from
 import { startSTT, startTTS, stopAll as stopSidecars, waitForSidecar } from './src/sidecars.js';
 import * as wellness from './src/wellness.js';
 import * as briefing from './src/briefing.js';
+import * as planner from './src/planner.js';
 import * as assistant from './src/assistant.js';
 import * as emotion from './src/emotion.js';
 
@@ -205,6 +206,41 @@ app.post('/api/settings', (req, res) => {
   res.json(applied);
 });
 
+// === Планировщик недели ===
+
+app.get('/api/planner', (req, res) => {
+  const offset = parseInt(req.query.week, 10) || 0;
+  res.json(planner.getWeek(offset));
+});
+
+app.post('/api/planner', (req, res) => {
+  try {
+    const item = planner.addItem(req.body || {});
+    res.json(item);
+  } catch (err) {
+    res.status(400).json({ error: 'Неверные данные плана' });
+  }
+});
+
+app.patch('/api/planner/:id', (req, res) => {
+  const item = planner.updateItem(req.params.id, req.body || {});
+  if (!item) return res.status(404).json({ error: 'not found' });
+  res.json(item);
+});
+
+app.delete('/api/planner/:id', (req, res) => {
+  const ok = planner.removeItem(req.params.id);
+  res.json({ ok });
+});
+
+app.post('/api/planner/analyze', async (req, res) => {
+  const offset = parseInt((req.body || {}).week, 10) || 0;
+  const text = await planner.analyze(offset);
+  // Озвучиваем разбор голосом Джарвиса.
+  speak(text);
+  res.json({ text });
+});
+
 // === Core message processing (shared by REST + WS) ===
 
 async function processUserMessage(text, ws) {
@@ -318,6 +354,14 @@ function splitSentences(text) {
 const clients = new Set();
 const _pendingConfirms = new Map();
 
+// Рассылка сообщения всем подключённым клиентам (напоминания планировщика и т.п.).
+function broadcast(msg) {
+  const payload = JSON.stringify(msg);
+  for (const ws of clients) {
+    try { if (ws.readyState === 1) ws.send(payload); } catch {}
+  }
+}
+
 wss.on('connection', (ws, req) => {
   // Авторизация WS: токен в query + локальный Host (защита от сторонних подключений).
   let token = '';
@@ -420,20 +464,32 @@ async function handleAudio(ws, msg) {
     return;
   }
 
+  // Фоновый режим (always-on): реагируем ТОЛЬКО на обращение «Джарвис …».
+  // Иначе любой фоновый разговор/шум дёргал бы ассистента.
+  const requireWake = !!msg.requireWake;
+
   try {
     const buffer = Buffer.from(msg.data, 'base64');
     const tmpPath = join(tmpdir(), `jarvis_ws_${Date.now()}.wav`);
     mkdirSync(tmpdir(), { recursive: true });
     writeFileSync(tmpPath, buffer);
 
-    ws.send(JSON.stringify({ type: 'transcribing' }));
+    // В фоновом режиме не шумим статусом «Распознаю…» на каждую реплику.
+    if (!requireWake) ws.send(JSON.stringify({ type: 'transcribing' }));
 
     const text = await transcribe(tmpPath);
     cleanup(tmpPath);
 
     if (!text || !text.trim()) {
+      if (requireWake) { ws.send(JSON.stringify({ type: 'wake_idle' })); return; }
       ws.send(JSON.stringify({ type: 'transcript', text: '' }));
       ws.send(JSON.stringify({ type: 'error', error: 'Не расслышал, сэр.' }));
+      return;
+    }
+
+    // Гейт по ключевому слову: нет «Джарвис» — тихо игнорируем.
+    if (requireWake && !hasWake(text)) {
+      ws.send(JSON.stringify({ type: 'wake_idle' }));
       return;
     }
 
@@ -452,6 +508,7 @@ async function handleAudio(ws, msg) {
       if (!command) {
         speak('Да, сэр?');
         ws.send(JSON.stringify({ type: 'response', content: 'Да, сэр?' }));
+        ws.send(JSON.stringify({ type: 'done' }));
         return;
       }
     }
@@ -526,6 +583,7 @@ export async function startServer() {
 
   wellness.start(speak);
   briefing.startBriefingCheck(speak);
+  planner.startReminderCheck(speak, broadcast);
 
   // Pregenerate common JARVIS phrases in background
   setTimeout(() => pregenerate().catch(() => {}), 8000);
@@ -546,6 +604,7 @@ process.on('SIGINT', () => {
   wellness.stop();
   briefing.stopTracking();
   briefing.stopBriefingCheck();
+  planner.stopReminderCheck();
   stopSidecars();
   process.exit(0);
 });

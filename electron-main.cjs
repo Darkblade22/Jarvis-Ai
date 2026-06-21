@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Menu, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, shell, Menu, Tray, nativeImage, session } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
@@ -138,19 +138,27 @@ function createWindow() {
     frame: true,
     transparent: false,
     titleBarStyle: 'hiddenInset',
-    titleBarOverlay: {
-      color: '#0a0a0f',
-      symbolColor: '#00d4ff',
-      height: 28,
-    },
+    // Нативный полноэкранный/развёрнутый режим ломал вёрстку (чат уезжал из
+    // видимой области) — отключаем. Окно остаётся перемещаемым и ресайзится.
+    fullscreenable: false,
+    maximizable: false,
+    resizable: true,
     backgroundColor: '#0a0a0f',
     icon: path.join(PROJECT_ROOT, 'Jarvis.app/Contents/Resources/icon.icns'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'electron-preload.cjs'),
+      // Не «засыпать» рендер, когда окно скрыто — иначе фоновое
+      // прослушивание микрофона останавливается.
+      backgroundThrottling: false,
     },
   });
+
+  // Двойной клик по перетаскиваемой шапке на macOS пытался развернуть окно —
+  // глушим зум, чтобы не повторялся баг с фуллскрином.
+  mainWindow.on('maximize', () => mainWindow.unmaximize());
+  mainWindow.on('enter-full-screen', () => mainWindow.setFullScreen(false));
 
   mainWindow.loadURL(SERVER_URL);
 
@@ -258,7 +266,6 @@ function createMenu() {
       label: 'Вид',
       submenu: [
         { label: 'Перезагрузить', role: 'reload' },
-        { label: 'Развернуть', role: 'togglefullscreen' },
       ],
     },
   ];
@@ -270,6 +277,18 @@ function createMenu() {
 
 app.whenReady().then(async () => {
   console.log('[electron] Starting J.A.R.V.I.S...');
+
+  // Авто-разрешение микрофона для локального интерфейса (push-to-talk + фоновое
+  // прослушивание). Запросы с других origin отклоняем.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => {
+    const url = wc.getURL() || '';
+    const allowed = permission === 'media' || permission === 'audioCapture';
+    cb(allowed && url.startsWith(SERVER_URL));
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => {
+    return (permission === 'media' || permission === 'audioCapture')
+      && String(origin).startsWith(SERVER_URL);
+  });
 
   createTray();
   createMenu();
